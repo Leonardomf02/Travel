@@ -1,20 +1,20 @@
 # Travel
 
-App pessoal para organizar viagens, guardar sítios que já visitei e procurar voos.
+Personal app to organize trips, keep track of places I've been to and search flights.
 
 Stack: React + FastAPI + SQLite.
 
-## O que faz
+## What it does
 
-- planeamento de viagens
-- lista de sítios visitados com notas e ratings
-- pesquisa de voos via Google Flights (SerpAPI)
-- algumas sugestões com IA
-- login/registo
+- trip planning
+- list of visited places with notes and ratings
+- flight search via Google Flights (SerpAPI)
+- a few AI suggestions
+- login/register
 
-## Correr localmente
+## Running it locally
 
-Precisas de Python 3.10+, Node 18+ e uma key da [SerpAPI](https://serpapi.com) (têm um plano free).
+You'll need Python 3.10+, Node 18+ and a SerpAPI key (they have a free plan): https://serpapi.com
 
 ### Backend
 
@@ -25,19 +25,19 @@ source venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Cria um `.env` em `backend/`:
+Create a `.env` in `backend/`:
 
 ```
 SERPAPI_KEY=...
 ```
 
-E arranca:
+Then run:
 
 ```bash
 uvicorn main:app --reload
 ```
 
-Fica em `http://localhost:8000`.
+Runs on `http://localhost:8000`.
 
 ### Frontend
 
@@ -49,10 +49,10 @@ npm run dev
 
 `http://localhost:5173`.
 
-## Estrutura
+## Layout
 
 ```
 backend/   FastAPI + SQLite + scrapers
 frontend/  React (Vite) + Tailwind
-deploy/    notas de deploy
+deploy/    deploy notes
 ```
