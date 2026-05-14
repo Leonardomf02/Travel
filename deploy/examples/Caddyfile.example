@@ -1,0 +1,30 @@
+# Caddyfile global — ~/apps/caddy/Caddyfile
+# Cada bloco é um site/projecto. O Caddy trata do HTTPS automaticamente.
+
+# Exemplo: Travel Planner
+travel.exemplo.xyz {
+    # Tudo o que começa por /api/ vai para o backend FastAPI
+    handle /api/* {
+        reverse_proxy travel-backend:8000
+    }
+
+    # Tudo o resto vai para o frontend (React build servido por nginx)
+    handle {
+        reverse_proxy travel-frontend:80
+    }
+}
+
+# Exemplo: outro projecto qualquer (1 container só)
+outroapp.exemplo.xyz {
+    reverse_proxy outroapp:3000
+}
+
+# Exemplo: domínio raiz a apontar para um projecto principal
+exemplo.xyz, www.exemplo.xyz {
+    reverse_proxy meusite:80
+}
+
+# Exemplo: redirect www → root
+# www.exemplo.xyz {
+#     redir https://exemplo.xyz{uri} permanent
+# }

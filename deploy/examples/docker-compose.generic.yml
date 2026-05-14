@@ -1,0 +1,21 @@
+# Template genérico para um projecto novo
+# Copia para a raiz do projecto, renomeia para docker-compose.yml e adapta.
+
+services:
+  app:
+    build: .
+    container_name: nome-do-projecto
+    restart: unless-stopped
+    # Se tiveres variáveis de ambiente:
+    # env_file:
+    #   - .env
+    # Se tiveres dados persistentes:
+    # volumes:
+    #   - ./data:/app/data
+    networks:
+      - web
+
+# Liga à network global do Caddy (já criada pelo container do Caddy)
+networks:
+  web:
+    external: true

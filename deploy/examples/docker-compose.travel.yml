@@ -1,0 +1,32 @@
+# Travel Planner — colocar em docker-compose.yml na raiz do projecto
+services:
+  backend:
+    build: ./backend
+    container_name: travel-backend
+    restart: unless-stopped
+    env_file:
+      - ./backend/.env
+    volumes:
+      # Persiste a base de dados SQLite fora do container
+      - ./backend/data:/app/data
+      - travel_db:/app
+    networks:
+      - web
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        # Em produção, o frontend chama /api (mesma origem) — o Caddy encaminha
+        VITE_API_URL: /api
+    container_name: travel-frontend
+    restart: unless-stopped
+    networks:
+      - web
+
+networks:
+  web:
+    external: true
+
+volumes:
+  travel_db:

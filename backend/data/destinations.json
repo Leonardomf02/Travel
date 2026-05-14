@@ -1,0 +1,539 @@
+{
+  "Lisbon": {
+    "attractions": {
+      "free": [
+        {"name": "Miradouro da Graça", "description": "Stunning panoramic viewpoint over the city and Tagus river"},
+        {"name": "Praça do Comércio", "description": "Grand waterfront square in the heart of Lisbon"},
+        {"name": "Alfama District Walk", "description": "Wander through the oldest neighborhood with narrow streets"},
+        {"name": "LX Factory", "description": "Creative hub with street art, shops, and pop-up events"},
+        {"name": "Jardim da Estrela", "description": "Beautiful garden with a lake and century-old trees"}
+      ],
+      "paid": [
+        {"name": "Belém Tower", "price": 8, "description": "Iconic 16th-century fortified tower on the Tagus"},
+        {"name": "Jerónimos Monastery", "price": 10, "description": "UNESCO World Heritage Manueline monastery"},
+        {"name": "Oceanário de Lisboa", "price": 25, "description": "One of the largest aquariums in Europe"},
+        {"name": "Tram 28 Ride", "price": 3, "description": "Iconic yellow tram through historic neighborhoods"},
+        {"name": "National Tile Museum", "price": 5, "description": "Centuries of Portuguese azulejo tile art"}
+      ]
+    },
+    "food": [
+      {"name": "Pastéis de Belém", "type": "Bakery", "price_range": "€2-5", "description": "Famous custard tarts since 1837"},
+      {"name": "Time Out Market", "type": "Food Hall", "price_range": "€8-20", "description": "Best of Lisbon's food scene under one roof"},
+      {"name": "Cervejaria Ramiro", "type": "Seafood", "price_range": "€25-45", "description": "Legendary seafood restaurant"},
+      {"name": "A Cevicheria", "type": "Modern", "price_range": "€15-30", "description": "Creative Peruvian-Portuguese fusion"},
+      {"name": "Tasca do Chico", "type": "Traditional", "price_range": "€10-20", "description": "Authentic Fado music with petiscos"}
+    ],
+    "accommodation": {
+      "hostel": {"avg_price": 18, "booking_url": "https://www.booking.com/searchresults.html?ss=Lisbon&nflt=ht_id%3D203"},
+      "airbnb": {"avg_price": 55, "booking_url": "https://www.airbnb.com/s/Lisbon/homes"},
+      "hotel_3star": {"avg_price": 75, "booking_url": "https://www.booking.com/searchresults.html?ss=Lisbon&nflt=class%3D3"},
+      "hotel_4star": {"avg_price": 120, "booking_url": "https://www.booking.com/searchresults.html?ss=Lisbon&nflt=class%3D4"}
+    }
+  },
+  "Porto": {
+    "attractions": {
+      "free": [
+        {"name": "Ribeira District", "description": "Colorful UNESCO waterfront along the Douro river"},
+        {"name": "Dom Luís I Bridge", "description": "Iconic double-deck iron bridge with amazing views"},
+        {"name": "Jardins do Palácio de Cristal", "description": "Beautiful gardens overlooking the Douro"},
+        {"name": "Rua das Flores", "description": "Charming pedestrian street with cafes and street art"}
+      ],
+      "paid": [
+        {"name": "Livraria Lello", "price": 5, "description": "One of the most beautiful bookshops in the world"},
+        {"name": "Clérigos Tower", "price": 6, "description": "Baroque tower with panoramic city views"},
+        {"name": "Port Wine Cellar Tour", "price": 15, "description": "Tour and tasting in Vila Nova de Gaia"},
+        {"name": "São Bento Station", "price": 0, "description": "Stunning azulejo tiles in the train station (free)"}
+      ]
+    },
+    "food": [
+      {"name": "Francesinha", "type": "Traditional", "price_range": "€8-14", "description": "Porto's iconic meat sandwich with cheese and sauce"},
+      {"name": "Café Majestic", "type": "Café", "price_range": "€5-15", "description": "Belle Époque café from 1921"},
+      {"name": "Mercado do Bolhão", "type": "Market", "price_range": "€3-10", "description": "Historic market with fresh local produce"},
+      {"name": "DOP by Rui Paula", "type": "Fine Dining", "price_range": "€30-60", "description": "Award-winning Portuguese gastronomy"}
+    ],
+    "accommodation": {
+      "hostel": {"avg_price": 15, "booking_url": "https://www.booking.com/searchresults.html?ss=Porto&nflt=ht_id%3D203"},
+      "airbnb": {"avg_price": 45, "booking_url": "https://www.airbnb.com/s/Porto--Portugal/homes"},
+      "hotel_3star": {"avg_price": 65, "booking_url": "https://www.booking.com/searchresults.html?ss=Porto&nflt=class%3D3"},
+      "hotel_4star": {"avg_price": 100, "booking_url": "https://www.booking.com/searchresults.html?ss=Porto&nflt=class%3D4"}
+    }
+  },
+  "Barcelona": {
+    "attractions": {
+      "free": [
+        {"name": "La Rambla", "description": "Famous tree-lined pedestrian boulevard"},
+        {"name": "Gothic Quarter", "description": "Medieval streets and hidden plazas"},
+        {"name": "Barceloneta Beach", "description": "City beach with lively boardwalk"},
+        {"name": "Park de la Ciutadella", "description": "Large park with lake, fountain, and zoo"}
+      ],
+      "paid": [
+        {"name": "Sagrada Família", "price": 26, "description": "Gaudí's iconic unfinished basilica"},
+        {"name": "Park Güell", "price": 10, "description": "Gaudí's colorful mosaic park with city views"},
+        {"name": "Casa Batlló", "price": 35, "description": "Masterpiece of Gaudí's modernist architecture"},
+        {"name": "Camp Nou Tour", "price": 28, "description": "FC Barcelona stadium and museum"}
+      ]
+    },
+    "food": [
+      {"name": "La Boqueria Market", "type": "Market", "price_range": "€5-15", "description": "Vibrant food market on La Rambla"},
+      {"name": "Tapas in El Born", "type": "Tapas", "price_range": "€10-25", "description": "Trendy neighborhood with excellent tapas bars"},
+      {"name": "Cal Pep", "type": "Seafood Tapas", "price_range": "€20-40", "description": "Famous counter-service tapas bar"},
+      {"name": "Cervecería Catalana", "type": "Tapas", "price_range": "€15-30", "description": "Popular tapas spot on Passeig de Gràcia"}
+    ],
+    "accommodation": {
+      "hostel": {"avg_price": 22, "booking_url": "https://www.booking.com/searchresults.html?ss=Barcelona&nflt=ht_id%3D203"},
+      "airbnb": {"avg_price": 70, "booking_url": "https://www.airbnb.com/s/Barcelona/homes"},
+      "hotel_3star": {"avg_price": 90, "booking_url": "https://www.booking.com/searchresults.html?ss=Barcelona&nflt=class%3D3"},
+      "hotel_4star": {"avg_price": 140, "booking_url": "https://www.booking.com/searchresults.html?ss=Barcelona&nflt=class%3D4"}
+    }
+  },
+  "Rome": {
+    "attractions": {
+      "free": [
+        {"name": "Trevi Fountain", "description": "Baroque masterpiece — toss a coin and make a wish"},
+        {"name": "Pantheon", "description": "Ancient Roman temple with an incredible dome"},
+        {"name": "Spanish Steps", "description": "Iconic staircase leading to Trinità dei Monti"},
+        {"name": "Trastevere District", "description": "Charming cobblestone streets and lively piazzas"},
+        {"name": "Vatican City (St. Peter's Square)", "description": "Free to visit the square and basilica"}
+      ],
+      "paid": [
+        {"name": "Colosseum", "price": 16, "description": "Ancient amphitheatre and symbol of Rome"},
+        {"name": "Vatican Museums & Sistine Chapel", "price": 17, "description": "World-class art collection"},
+        {"name": "Borghese Gallery", "price": 15, "description": "Renaissance and Baroque art masterpieces"},
+        {"name": "Roman Forum", "price": 16, "description": "Ruins of ancient Rome's political center"}
+      ]
+    },
+    "food": [
+      {"name": "Cacio e Pepe", "type": "Traditional", "price_range": "€8-14", "description": "Roman classic pasta with cheese and pepper"},
+      {"name": "Supplì at I Supplì", "type": "Street Food", "price_range": "€2-5", "description": "Fried rice balls with mozzarella"},
+      {"name": "Pizzarium", "type": "Pizza", "price_range": "€5-12", "description": "Bonci's legendary pizza al taglio"},
+      {"name": "Roscioli", "type": "Deli/Restaurant", "price_range": "€20-40", "description": "Famous deli and wine bar"}
+    ],
+    "accommodation": {
+      "hostel": {"avg_price": 20, "booking_url": "https://www.booking.com/searchresults.html?ss=Rome&nflt=ht_id%3D203"},
+      "airbnb": {"avg_price": 60, "booking_url": "https://www.airbnb.com/s/Rome/homes"},
+      "hotel_3star": {"avg_price": 85, "booking_url": "https://www.booking.com/searchresults.html?ss=Rome&nflt=class%3D3"},
+      "hotel_4star": {"avg_price": 130, "booking_url": "https://www.booking.com/searchresults.html?ss=Rome&nflt=class%3D4"}
+    }
+  },
+  "Paris": {
+    "attractions": {
+      "free": [
+        {"name": "Sacré-Cœur & Montmartre", "description": "White basilica and artistic bohemian quarter"},
+        {"name": "Notre-Dame (exterior)", "description": "Gothic cathedral on Île de la Cité"},
+        {"name": "Champs-Élysées Walk", "description": "Famous avenue from Concorde to Arc de Triomphe"},
+        {"name": "Le Marais District", "description": "Trendy neighborhood with galleries and shops"},
+        {"name": "Jardins du Luxembourg", "description": "Elegant gardens in the heart of Paris"}
+      ],
+      "paid": [
+        {"name": "Eiffel Tower", "price": 26, "description": "Iconic iron tower with city views"},
+        {"name": "Louvre Museum", "price": 17, "description": "World's largest art museum — home of Mona Lisa"},
+        {"name": "Musée d'Orsay", "price": 16, "description": "Impressionist masterpieces in a former train station"},
+        {"name": "Arc de Triomphe (rooftop)", "price": 13, "description": "360° panoramic views from the top"}
+      ]
+    },
+    "food": [
+      {"name": "Crêpes in Montparnasse", "type": "Street Food", "price_range": "€4-10", "description": "Traditional Breton crêperies"},
+      {"name": "Le Bouillon Chartier", "type": "Traditional", "price_range": "€10-20", "description": "Belle Époque bistro with affordable French classics"},
+      {"name": "Marché des Enfants Rouges", "type": "Market", "price_range": "€8-15", "description": "Oldest covered market in Paris"},
+      {"name": "Pierre Hermé", "type": "Patisserie", "price_range": "€3-8", "description": "Legendary macarons and pastries"}
+    ],
+    "accommodation": {
+      "hostel": {"avg_price": 30, "booking_url": "https://www.booking.com/searchresults.html?ss=Paris&nflt=ht_id%3D203"},
+      "airbnb": {"avg_price": 80, "booking_url": "https://www.airbnb.com/s/Paris/homes"},
+      "hotel_3star": {"avg_price": 100, "booking_url": "https://www.booking.com/searchresults.html?ss=Paris&nflt=class%3D3"},
+      "hotel_4star": {"avg_price": 160, "booking_url": "https://www.booking.com/searchresults.html?ss=Paris&nflt=class%3D4"}
+    }
+  },
+  "Amsterdam": {
+    "attractions": {
+      "free": [
+        {"name": "Vondelpark", "description": "Amsterdam's most popular park for walks and picnics"},
+        {"name": "Canal Walk", "description": "Stroll along the iconic UNESCO heritage canals"},
+        {"name": "Albert Cuyp Market", "description": "Largest street market with local goods and food"},
+        {"name": "Jordaan District", "description": "Charming neighborhood with art galleries and cafes"}
+      ],
+      "paid": [
+        {"name": "Anne Frank House", "price": 16, "description": "WWII hiding place turned museum"},
+        {"name": "Van Gogh Museum", "price": 20, "description": "World's largest collection of Van Gogh's works"},
+        {"name": "Rijksmuseum", "price": 22, "description": "Dutch Golden Age masterpieces"},
+        {"name": "Canal Cruise", "price": 15, "description": "See Amsterdam from the water"}
+      ]
+    },
+    "food": [
+      {"name": "Stroopwafels", "type": "Street Food", "price_range": "€2-4", "description": "Warm caramel waffle cookies from Albert Cuyp Market"},
+      {"name": "Foodhallen", "type": "Food Hall", "price_range": "€8-18", "description": "Indoor food market in a former tram depot"},
+      {"name": "Bitterballen at a Brown Café", "type": "Pub Food", "price_range": "€5-10", "description": "Dutch fried meatballs with mustard"},
+      {"name": "Pancakes Amsterdam", "type": "Dutch", "price_range": "€8-14", "description": "Giant Dutch pancakes — sweet or savory"}
+    ],
+    "accommodation": {
+      "hostel": {"avg_price": 28, "booking_url": "https://www.booking.com/searchresults.html?ss=Amsterdam&nflt=ht_id%3D203"},
+      "airbnb": {"avg_price": 85, "booking_url": "https://www.airbnb.com/s/Amsterdam/homes"},
+      "hotel_3star": {"avg_price": 110, "booking_url": "https://www.booking.com/searchresults.html?ss=Amsterdam&nflt=class%3D3"},
+      "hotel_4star": {"avg_price": 160, "booking_url": "https://www.booking.com/searchresults.html?ss=Amsterdam&nflt=class%3D4"}
+    }
+  },
+  "Prague": {
+    "attractions": {
+      "free": [
+        {"name": "Charles Bridge", "description": "14th-century stone bridge lined with baroque statues"},
+        {"name": "Old Town Square", "description": "Historic square with Astronomical Clock"},
+        {"name": "Petřín Hill", "description": "Hilltop park with panoramic views of Prague"},
+        {"name": "John Lennon Wall", "description": "Colorful graffiti wall in Malá Strana"}
+      ],
+      "paid": [
+        {"name": "Prague Castle", "price": 14, "description": "Largest ancient castle complex in the world"},
+        {"name": "Jewish Quarter Museum", "price": 12, "description": "Historic synagogues and Jewish Cemetery"},
+        {"name": "Beer Spa", "price": 45, "description": "Unique bathing experience in beer ingredients"},
+        {"name": "River Cruise", "price": 15, "description": "Vltava river cruise with city views"}
+      ]
+    },
+    "food": [
+      {"name": "Trdelník", "type": "Street Food", "price_range": "€2-4", "description": "Chimney cake pastry — best warm with Nutella"},
+      {"name": "Lokál Dlouhááá", "type": "Czech Pub", "price_range": "€6-12", "description": "Authentic Czech cuisine and fresh Pilsner"},
+      {"name": "Naše Maso", "type": "Butcher/Deli", "price_range": "€4-10", "description": "Best steak tartare and meat sandwiches"},
+      {"name": "Café Louvre", "type": "Café", "price_range": "€5-15", "description": "Grand café where Einstein and Kafka once dined"}
+    ],
+    "accommodation": {
+      "hostel": {"avg_price": 12, "booking_url": "https://www.booking.com/searchresults.html?ss=Prague&nflt=ht_id%3D203"},
+      "airbnb": {"avg_price": 40, "booking_url": "https://www.airbnb.com/s/Prague/homes"},
+      "hotel_3star": {"avg_price": 55, "booking_url": "https://www.booking.com/searchresults.html?ss=Prague&nflt=class%3D3"},
+      "hotel_4star": {"avg_price": 85, "booking_url": "https://www.booking.com/searchresults.html?ss=Prague&nflt=class%3D4"}
+    }
+  },
+  "Budapest": {
+    "attractions": {
+      "free": [
+        {"name": "Fisherman's Bastion", "description": "Fairytale terrace with stunning Danube views"},
+        {"name": "Hungarian Parliament (exterior)", "description": "Neo-Gothic masterpiece on the riverbank"},
+        {"name": "Shoes on the Danube Bank", "description": "Moving WWII memorial"},
+        {"name": "Margaret Island", "description": "Green oasis in the middle of the Danube"}
+      ],
+      "paid": [
+        {"name": "Széchenyi Thermal Baths", "price": 22, "description": "Europe's largest thermal bath complex"},
+        {"name": "Hungarian Parliament Tour", "price": 12, "description": "Guided tour of the ornate interior"},
+        {"name": "Ruin Bars District", "price": 0, "description": "Unique nightlife in abandoned buildings (drinks: €3-6)"},
+        {"name": "Buda Castle Funicular", "price": 4, "description": "Historic funicular to the Castle District"}
+      ]
+    },
+    "food": [
+      {"name": "Lángos", "type": "Street Food", "price_range": "€2-4", "description": "Fried dough with sour cream and cheese"},
+      {"name": "Goulash Soup", "type": "Traditional", "price_range": "€5-10", "description": "Hungary's famous paprika beef soup"},
+      {"name": "Central Market Hall", "type": "Market", "price_range": "€3-12", "description": "Budapest's grandest market with local delicacies"},
+      {"name": "Kőleves", "type": "Modern Hungarian", "price_range": "€8-18", "description": "Creative Hungarian dishes in the Jewish Quarter"}
+    ],
+    "accommodation": {
+      "hostel": {"avg_price": 10, "booking_url": "https://www.booking.com/searchresults.html?ss=Budapest&nflt=ht_id%3D203"},
+      "airbnb": {"avg_price": 35, "booking_url": "https://www.airbnb.com/s/Budapest/homes"},
+      "hotel_3star": {"avg_price": 50, "booking_url": "https://www.booking.com/searchresults.html?ss=Budapest&nflt=class%3D3"},
+      "hotel_4star": {"avg_price": 80, "booking_url": "https://www.booking.com/searchresults.html?ss=Budapest&nflt=class%3D4"}
+    }
+  },
+  "Vienna": {
+    "attractions": {
+      "free": [
+        {"name": "St. Stephen's Cathedral", "description": "Gothic cathedral in the city center"},
+        {"name": "Naschmarkt", "description": "Vibrant open-air market since the 16th century"},
+        {"name": "Prater Park", "description": "Huge park with the iconic Giant Ferris Wheel"},
+        {"name": "Ringstraße Walk", "description": "Grand boulevard circling the historic center"}
+      ],
+      "paid": [
+        {"name": "Schönbrunn Palace", "price": 22, "description": "Former imperial summer residence"},
+        {"name": "Belvedere Museum", "price": 16, "description": "Home to Klimt's 'The Kiss'"},
+        {"name": "Vienna State Opera Tour", "price": 13, "description": "Behind-the-scenes of the famous opera house"},
+        {"name": "Albertina Museum", "price": 18, "description": "World-class art from Monet to Picasso"}
+      ]
+    },
+    "food": [
+      {"name": "Wiener Schnitzel", "type": "Traditional", "price_range": "€12-20", "description": "Classic breaded veal cutlet"},
+      {"name": "Café Central", "type": "Café", "price_range": "€5-15", "description": "Historic Viennese coffeehouse since 1876"},
+      {"name": "Sachertorte at Hotel Sacher", "type": "Dessert", "price_range": "€6-8", "description": "The original chocolate cake"},
+      {"name": "Naschmarkt Bites", "type": "Market Food", "price_range": "€5-12", "description": "Diverse food stalls at the market"}
+    ],
+    "accommodation": {
+      "hostel": {"avg_price": 18, "booking_url": "https://www.booking.com/searchresults.html?ss=Vienna&nflt=ht_id%3D203"},
+      "airbnb": {"avg_price": 55, "booking_url": "https://www.airbnb.com/s/Vienna/homes"},
+      "hotel_3star": {"avg_price": 80, "booking_url": "https://www.booking.com/searchresults.html?ss=Vienna&nflt=class%3D3"},
+      "hotel_4star": {"avg_price": 120, "booking_url": "https://www.booking.com/searchresults.html?ss=Vienna&nflt=class%3D4"}
+    }
+  },
+  "Athens": {
+    "attractions": {
+      "free": [
+        {"name": "Monastiraki Flea Market", "description": "Lively market square with souvenirs and antiques"},
+        {"name": "Plaka District", "description": "Oldest neighborhood with neoclassical architecture"},
+        {"name": "Lycabettus Hill", "description": "Highest point in Athens with 360° views"},
+        {"name": "Changing of the Guard", "description": "Evzones ceremony at Syntagma Square"}
+      ],
+      "paid": [
+        {"name": "Acropolis & Parthenon", "price": 20, "description": "Ancient citadel and iconic temple"},
+        {"name": "Acropolis Museum", "price": 10, "description": "Modern museum with ancient Greek artifacts"},
+        {"name": "Temple of Olympian Zeus", "price": 8, "description": "Massive ancient temple ruins"},
+        {"name": "National Archaeological Museum", "price": 12, "description": "Greece's largest archaeological museum"}
+      ]
+    },
+    "food": [
+      {"name": "Souvlaki at Thanasis", "type": "Street Food", "price_range": "€3-7", "description": "Legendary souvlaki in Monastiraki"},
+      {"name": "Taverna in Plaka", "type": "Traditional", "price_range": "€10-20", "description": "Classic Greek taverna experience"},
+      {"name": "Loukoumades", "type": "Dessert", "price_range": "€3-6", "description": "Greek honey doughnuts"},
+      {"name": "Central Municipal Market", "type": "Market", "price_range": "€5-12", "description": "Fresh fish, meat, and local specialties"}
+    ],
+    "accommodation": {
+      "hostel": {"avg_price": 15, "booking_url": "https://www.booking.com/searchresults.html?ss=Athens&nflt=ht_id%3D203"},
+      "airbnb": {"avg_price": 40, "booking_url": "https://www.airbnb.com/s/Athens/homes"},
+      "hotel_3star": {"avg_price": 60, "booking_url": "https://www.booking.com/searchresults.html?ss=Athens&nflt=class%3D3"},
+      "hotel_4star": {"avg_price": 95, "booking_url": "https://www.booking.com/searchresults.html?ss=Athens&nflt=class%3D4"}
+    }
+  },
+  "Berlin": {
+    "attractions": {
+      "free": [
+        {"name": "Brandenburg Gate", "description": "Iconic neoclassical monument and city symbol"},
+        {"name": "East Side Gallery", "description": "Longest remaining section of the Berlin Wall"},
+        {"name": "Holocaust Memorial", "description": "Moving memorial with 2,711 concrete slabs"},
+        {"name": "Tiergarten Park", "description": "Vast urban park in the heart of Berlin"}
+      ],
+      "paid": [
+        {"name": "Museum Island", "price": 19, "description": "Five world-class museums on an island"},
+        {"name": "TV Tower", "price": 22, "description": "Panoramic views from Berlin's tallest structure"},
+        {"name": "Topography of Terror", "price": 0, "description": "Free museum documenting Nazi regime"},
+        {"name": "Berlin Wall Memorial", "price": 0, "description": "Free outdoor and indoor exhibitions"}
+      ]
+    },
+    "food": [
+      {"name": "Currywurst", "type": "Street Food", "price_range": "€3-5", "description": "Berlin's iconic curry sausage"},
+      {"name": "Döner Kebab", "type": "Street Food", "price_range": "€4-6", "description": "Berlin invented the modern döner"},
+      {"name": "Markthalle Neun", "type": "Food Hall", "price_range": "€5-15", "description": "Historic market hall with Thursday Street Food"},
+      {"name": "Mustafas Gemüse Kebap", "type": "Street Food", "price_range": "€4-7", "description": "Famous vegetable kebab worth the queue"}
+    ],
+    "accommodation": {
+      "hostel": {"avg_price": 15, "booking_url": "https://www.booking.com/searchresults.html?ss=Berlin&nflt=ht_id%3D203"},
+      "airbnb": {"avg_price": 50, "booking_url": "https://www.airbnb.com/s/Berlin/homes"},
+      "hotel_3star": {"avg_price": 70, "booking_url": "https://www.booking.com/searchresults.html?ss=Berlin&nflt=class%3D3"},
+      "hotel_4star": {"avg_price": 100, "booking_url": "https://www.booking.com/searchresults.html?ss=Berlin&nflt=class%3D4"}
+    }
+  },
+  "Dublin": {
+    "attractions": {
+      "free": [
+        {"name": "Temple Bar District", "description": "Vibrant cultural quarter with pubs and street performers"},
+        {"name": "St. Stephen's Green", "description": "Beautiful Victorian park in the city center"},
+        {"name": "Phoenix Park", "description": "One of Europe's largest enclosed parks with deer"},
+        {"name": "Ha'penny Bridge", "description": "Iconic cast-iron pedestrian bridge over the Liffey"}
+      ],
+      "paid": [
+        {"name": "Guinness Storehouse", "price": 22, "description": "Interactive tour with rooftop pint"},
+        {"name": "Book of Kells at Trinity College", "price": 18, "description": "Medieval illuminated manuscript"},
+        {"name": "Jameson Distillery", "price": 25, "description": "Whiskey tour and tasting experience"},
+        {"name": "Kilmainham Gaol", "price": 8, "description": "Historic prison museum"}
+      ]
+    },
+    "food": [
+      {"name": "Irish Stew", "type": "Traditional", "price_range": "€10-15", "description": "Hearty lamb and vegetable stew"},
+      {"name": "Fish & Chips at Leo Burdock's", "type": "Traditional", "price_range": "€8-14", "description": "Dublin's most famous chipper"},
+      {"name": "Full Irish Breakfast", "type": "Breakfast", "price_range": "€8-14", "description": "Complete fry-up to start the day"},
+      {"name": "Pub Grub at The Brazen Head", "type": "Pub Food", "price_range": "€10-20", "description": "Ireland's oldest pub since 1198"}
+    ],
+    "accommodation": {
+      "hostel": {"avg_price": 22, "booking_url": "https://www.booking.com/searchresults.html?ss=Dublin&nflt=ht_id%3D203"},
+      "airbnb": {"avg_price": 65, "booking_url": "https://www.airbnb.com/s/Dublin/homes"},
+      "hotel_3star": {"avg_price": 90, "booking_url": "https://www.booking.com/searchresults.html?ss=Dublin&nflt=class%3D3"},
+      "hotel_4star": {"avg_price": 140, "booking_url": "https://www.booking.com/searchresults.html?ss=Dublin&nflt=class%3D4"}
+    }
+  },
+  "Copenhagen": {
+    "attractions": {
+      "free": [
+        {"name": "Nyhavn", "description": "Colorful waterfront lined with cafes and old ships"},
+        {"name": "The Little Mermaid", "description": "Iconic bronze statue at the harbour"},
+        {"name": "Freetown Christiania", "description": "Self-governed neighborhood with unique culture"},
+        {"name": "Strøget", "description": "One of Europe's longest pedestrian shopping streets"}
+      ],
+      "paid": [
+        {"name": "Tivoli Gardens", "price": 19, "description": "Historic amusement park since 1843"},
+        {"name": "Rosenborg Castle", "price": 13, "description": "Renaissance castle with crown jewels"},
+        {"name": "Round Tower", "price": 4, "description": "17th-century tower with spiral ramp"},
+        {"name": "Canal Tour", "price": 12, "description": "Guided boat tour through Copenhagen's canals"}
+      ]
+    },
+    "food": [
+      {"name": "Smørrebrød", "type": "Traditional", "price_range": "€8-15", "description": "Open-faced sandwiches — Danish classic"},
+      {"name": "Torvehallerne", "type": "Food Hall", "price_range": "€8-20", "description": "Gourmet food market with 60+ stalls"},
+      {"name": "Paludan Bogcafé", "type": "Café", "price_range": "€5-12", "description": "Book-filled café with great brunch"},
+      {"name": "Pølsevogn (Hot Dog Stand)", "type": "Street Food", "price_range": "€3-5", "description": "Traditional Danish hot dog from a street cart"}
+    ],
+    "accommodation": {
+      "hostel": {"avg_price": 25, "booking_url": "https://www.booking.com/searchresults.html?ss=Copenhagen&nflt=ht_id%3D203"},
+      "airbnb": {"avg_price": 70, "booking_url": "https://www.airbnb.com/s/Copenhagen/homes"},
+      "hotel_3star": {"avg_price": 95, "booking_url": "https://www.booking.com/searchresults.html?ss=Copenhagen&nflt=class%3D3"},
+      "hotel_4star": {"avg_price": 150, "booking_url": "https://www.booking.com/searchresults.html?ss=Copenhagen&nflt=class%3D4"}
+    }
+  },
+  "Istanbul": {
+    "attractions": {
+      "free": [
+        {"name": "Grand Bazaar", "description": "One of the largest covered markets in the world"},
+        {"name": "Spice Bazaar", "description": "Colorful market with spices, teas, and sweets"},
+        {"name": "Sultanahmet Square", "description": "Historic plaza between Hagia Sophia and Blue Mosque"},
+        {"name": "Galata Bridge", "description": "Iconic bridge connecting old and new Istanbul"}
+      ],
+      "paid": [
+        {"name": "Hagia Sophia", "price": 25, "description": "Byzantine masterpiece and former mosque"},
+        {"name": "Topkapi Palace", "price": 20, "description": "Ottoman sultan's palace with stunning views"},
+        {"name": "Basilica Cistern", "price": 10, "description": "Underground water reservoir with Medusa columns"},
+        {"name": "Bosphorus Cruise", "price": 8, "description": "Boat ride between Europe and Asia"}
+      ]
+    },
+    "food": [
+      {"name": "Kebab at Bayramoğlu", "type": "Traditional", "price_range": "€5-12", "description": "Authentic Turkish kebab experience"},
+      {"name": "Simit", "type": "Street Food", "price_range": "€1-2", "description": "Turkish sesame bread ring"},
+      {"name": "Baklava at Karaköy Güllüoğlu", "type": "Dessert", "price_range": "€3-8", "description": "Turkey's most famous baklava"},
+      {"name": "Balık Ekmek (Fish Sandwich)", "type": "Street Food", "price_range": "€3-5", "description": "Grilled fish sandwich by the Galata Bridge"}
+    ],
+    "accommodation": {
+      "hostel": {"avg_price": 10, "booking_url": "https://www.booking.com/searchresults.html?ss=Istanbul&nflt=ht_id%3D203"},
+      "airbnb": {"avg_price": 30, "booking_url": "https://www.airbnb.com/s/Istanbul/homes"},
+      "hotel_3star": {"avg_price": 45, "booking_url": "https://www.booking.com/searchresults.html?ss=Istanbul&nflt=class%3D3"},
+      "hotel_4star": {"avg_price": 75, "booking_url": "https://www.booking.com/searchresults.html?ss=Istanbul&nflt=class%3D4"}
+    }
+  },
+  "Krakow": {
+    "attractions": {
+      "free": [
+        {"name": "Main Market Square (Rynek)", "description": "Largest medieval town square in Europe"},
+        {"name": "Wawel Castle Grounds", "description": "Walk the grounds of Poland's royal castle"},
+        {"name": "Kazimierz Jewish Quarter", "description": "Historic district with vibrant café culture"},
+        {"name": "Planty Park", "description": "Green belt encircling the Old Town"}
+      ],
+      "paid": [
+        {"name": "Wieliczka Salt Mine", "price": 25, "description": "Underground salt mine with chambers and chapels"},
+        {"name": "Auschwitz-Birkenau Memorial", "price": 0, "description": "Free entry, guided tours available (€12)"},
+        {"name": "Wawel Royal Chambers", "price": 12, "description": "Renaissance royal apartments"},
+        {"name": "Oskar Schindler's Factory", "price": 7, "description": "WWII history museum"}
+      ]
+    },
+    "food": [
+      {"name": "Pierogi at Przystanek Pierogarnia", "type": "Traditional", "price_range": "€4-8", "description": "Classic Polish dumplings with various fillings"},
+      {"name": "Obwarzanek", "type": "Street Food", "price_range": "€0.50-1", "description": "Traditional Krakow twisted bread ring"},
+      {"name": "Zapiekanka at Plac Nowy", "type": "Street Food", "price_range": "€2-5", "description": "Polish open-face baguette pizza"},
+      {"name": "Milk Bar (Bar Mleczny)", "type": "Traditional", "price_range": "€3-6", "description": "Communist-era canteen with cheap Polish food"}
+    ],
+    "accommodation": {
+      "hostel": {"avg_price": 8, "booking_url": "https://www.booking.com/searchresults.html?ss=Krakow&nflt=ht_id%3D203"},
+      "airbnb": {"avg_price": 30, "booking_url": "https://www.airbnb.com/s/Krakow/homes"},
+      "hotel_3star": {"avg_price": 40, "booking_url": "https://www.booking.com/searchresults.html?ss=Krakow&nflt=class%3D3"},
+      "hotel_4star": {"avg_price": 65, "booking_url": "https://www.booking.com/searchresults.html?ss=Krakow&nflt=class%3D4"}
+    }
+  },
+  "Milan": {
+    "attractions": {
+      "free": [
+        {"name": "Duomo di Milano (exterior)", "description": "Stunning Gothic cathedral in the city center"},
+        {"name": "Galleria Vittorio Emanuele II", "description": "Elegant 19th-century shopping arcade"},
+        {"name": "Navigli District", "description": "Bohemian canal district with bars and art"},
+        {"name": "Parco Sempione", "description": "Large park behind Sforza Castle"}
+      ],
+      "paid": [
+        {"name": "Duomo Rooftop Terraces", "price": 14, "description": "Walk on the cathedral roof among spires"},
+        {"name": "The Last Supper", "price": 15, "description": "Da Vinci's masterpiece (must book ahead!)"},
+        {"name": "Pinacoteca di Brera", "price": 15, "description": "Art gallery with Italian Renaissance masterpieces"},
+        {"name": "Sforza Castle Museums", "price": 10, "description": "Art and history in a 15th-century castle"}
+      ]
+    },
+    "food": [
+      {"name": "Risotto alla Milanese", "type": "Traditional", "price_range": "€12-18", "description": "Creamy saffron risotto — Milan's signature dish"},
+      {"name": "Panzerotto at Luini", "type": "Street Food", "price_range": "€3-5", "description": "Legendary fried mozzarella and tomato pocket"},
+      {"name": "Aperitivo in Navigli", "type": "Aperitivo", "price_range": "€8-12", "description": "Buffet spread with your evening drink"},
+      {"name": "Mercato Centrale", "type": "Food Hall", "price_range": "€8-20", "description": "Gourmet food hall in the train station"}
+    ],
+    "accommodation": {
+      "hostel": {"avg_price": 22, "booking_url": "https://www.booking.com/searchresults.html?ss=Milan&nflt=ht_id%3D203"},
+      "airbnb": {"avg_price": 60, "booking_url": "https://www.airbnb.com/s/Milan/homes"},
+      "hotel_3star": {"avg_price": 80, "booking_url": "https://www.booking.com/searchresults.html?ss=Milan&nflt=class%3D3"},
+      "hotel_4star": {"avg_price": 130, "booking_url": "https://www.booking.com/searchresults.html?ss=Milan&nflt=class%3D4"}
+    }
+  },
+  "London Stansted": {
+    "attractions": {
+      "free": [
+        {"name": "British Museum", "description": "World-class collection spanning 2 million years of history"},
+        {"name": "Hyde Park", "description": "Royal park with Serpentine lake and Speaker's Corner"},
+        {"name": "South Bank Walk", "description": "Thames riverside walk past Big Ben and London Eye"},
+        {"name": "Camden Market", "description": "Eclectic market with food, fashion, and music"}
+      ],
+      "paid": [
+        {"name": "Tower of London", "price": 30, "description": "Historic castle with Crown Jewels"},
+        {"name": "London Eye", "price": 27, "description": "Iconic observation wheel on the Thames"},
+        {"name": "Warner Bros Studio Tour", "price": 53, "description": "Harry Potter behind-the-scenes experience"},
+        {"name": "Westminster Abbey", "price": 27, "description": "Gothic church and coronation site"}
+      ]
+    },
+    "food": [
+      {"name": "Borough Market", "type": "Food Market", "price_range": "£5-12", "description": "London's most famous food market"},
+      {"name": "Fish & Chips", "type": "Traditional", "price_range": "£8-14", "description": "Classic British comfort food"},
+      {"name": "Sunday Roast at a Pub", "type": "Traditional", "price_range": "£12-18", "description": "British tradition with all the trimmings"},
+      {"name": "Brick Lane Curry", "type": "Indian", "price_range": "£8-15", "description": "Legendary curry mile in East London"}
+    ],
+    "accommodation": {
+      "hostel": {"avg_price": 20, "booking_url": "https://www.booking.com/searchresults.html?ss=London&nflt=ht_id%3D203"},
+      "airbnb": {"avg_price": 70, "booking_url": "https://www.airbnb.com/s/London/homes"},
+      "hotel_3star": {"avg_price": 100, "booking_url": "https://www.booking.com/searchresults.html?ss=London&nflt=class%3D3"},
+      "hotel_4star": {"avg_price": 160, "booking_url": "https://www.booking.com/searchresults.html?ss=London&nflt=class%3D4"}
+    }
+  },
+  "Split": {
+    "attractions": {
+      "free": [
+        {"name": "Diocletian's Palace", "description": "Roman emperor's palace — now the living city center"},
+        {"name": "Riva Promenade", "description": "Palm-lined waterfront with cafes and views"},
+        {"name": "Marjan Hill", "description": "Forested peninsula with trails and beaches"},
+        {"name": "Green Market (Pazar)", "description": "Daily open-air market with local produce"}
+      ],
+      "paid": [
+        {"name": "Cathedral of St. Domnius", "price": 5, "description": "Built inside Diocletian's mausoleum"},
+        {"name": "Krka Waterfalls Day Trip", "price": 30, "description": "Stunning national park with swimming"},
+        {"name": "Blue Cave Tour", "price": 50, "description": "Boat trip to Biševo's illuminated sea cave"},
+        {"name": "Game of Thrones Tour", "price": 25, "description": "Visit filming locations around Split"}
+      ]
+    },
+    "food": [
+      {"name": "Ćevapi", "type": "Street Food", "price_range": "€4-8", "description": "Grilled minced meat sausages in bread"},
+      {"name": "Fresh Seafood on the Riva", "type": "Seafood", "price_range": "€12-25", "description": "Catch of the day by the waterfront"},
+      {"name": "Peka (Under the Bell)", "type": "Traditional", "price_range": "€15-25", "description": "Slow-cooked meat and vegetables — must pre-order"},
+      {"name": "Gelato at Luka", "type": "Dessert", "price_range": "€2-4", "description": "Best ice cream in Split"}
+    ],
+    "accommodation": {
+      "hostel": {"avg_price": 15, "booking_url": "https://www.booking.com/searchresults.html?ss=Split&nflt=ht_id%3D203"},
+      "airbnb": {"avg_price": 45, "booking_url": "https://www.airbnb.com/s/Split--Croatia/homes"},
+      "hotel_3star": {"avg_price": 65, "booking_url": "https://www.booking.com/searchresults.html?ss=Split&nflt=class%3D3"},
+      "hotel_4star": {"avg_price": 100, "booking_url": "https://www.booking.com/searchresults.html?ss=Split&nflt=class%3D4"}
+    }
+  },
+  "Marrakech": {
+    "attractions": {
+      "free": [
+        {"name": "Jemaa el-Fnaa Square", "description": "Bustling main square with performers and food stalls"},
+        {"name": "Souks of Marrakech", "description": "Labyrinth of traditional markets and artisan shops"},
+        {"name": "Koutoubia Mosque (exterior)", "description": "12th-century mosque with iconic minaret"},
+        {"name": "Mellah (Jewish Quarter)", "description": "Historic quarter with spice market and synagogue"}
+      ],
+      "paid": [
+        {"name": "Jardin Majorelle", "price": 14, "description": "Beautiful garden with Yves Saint Laurent museum"},
+        {"name": "Bahia Palace", "price": 7, "description": "Stunning 19th-century palace with gardens"},
+        {"name": "Saadian Tombs", "price": 7, "description": "16th-century royal necropolis"},
+        {"name": "Hammam Experience", "price": 20, "description": "Traditional Moroccan bath and massage"}
+      ]
+    },
+    "food": [
+      {"name": "Tagine", "type": "Traditional", "price_range": "€5-12", "description": "Slow-cooked stew in a conical clay pot"},
+      {"name": "Jemaa el-Fnaa Food Stalls", "type": "Street Food", "price_range": "€2-6", "description": "Fresh grills and soups in the main square"},
+      {"name": "Mint Tea", "type": "Drink", "price_range": "€1-2", "description": "Moroccan hospitality in a glass"},
+      {"name": "Pastilla", "type": "Traditional", "price_range": "€4-8", "description": "Sweet and savory phyllo pastry with pigeon or chicken"}
+    ],
+    "accommodation": {
+      "hostel": {"avg_price": 8, "booking_url": "https://www.booking.com/searchresults.html?ss=Marrakech&nflt=ht_id%3D203"},
+      "airbnb": {"avg_price": 25, "booking_url": "https://www.airbnb.com/s/Marrakech/homes"},
+      "hotel_3star": {"avg_price": 35, "booking_url": "https://www.booking.com/searchresults.html?ss=Marrakech&nflt=class%3D3"},
+      "hotel_4star": {"avg_price": 60, "booking_url": "https://www.booking.com/searchresults.html?ss=Marrakech&nflt=class%3D4"}
+    }
+  }
+}
