@@ -1,12 +1,27 @@
+import asyncio
 import json
+import logging
 import uuid
+from datetime import date as date_type, timedelta
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
+from sqlalchemy.orm import Session
 
 from auth import get_current_user
+from database import get_db
 import models
+
+logger = logging.getLogger(__name__)
+logger.setLevel(logging.INFO)
+if not any(isinstance(h, logging.FileHandler) and getattr(h, "baseFilename", "").endswith("travel-ai.log") for h in logger.handlers):
+    _fh = logging.FileHandler("/tmp/travel-ai.log")
+    _fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    logger.addHandler(_fh)
+
+# Serialize all IAEdu calls — concurrent requests trigger 429 quickly.
+_ai_lock = asyncio.Lock()
 
 router = APIRouter(prefix="/api/ai", tags=["ai"])
 
@@ -104,25 +119,26 @@ def _build_more_prompt(destination: str, country: str, nights: int, existing_att
     )
 
 
-async def _call_ai(message: str) -> str:
+class AIRateLimit(Exception):
+    pass
+
+
+async def _call_ai(message: str, timeout: float = 120.0) -> str:
     thread_id = str(uuid.uuid4()).replace("-", "")[:20]
 
-    async with httpx.AsyncClient(timeout=60.0) as client:
-        # Build multipart form data
-        data = {
-            "channel_id": AI_CHANNEL_ID,
-            "thread_id": thread_id,
-            "user_info": "{}",
-            "message": message,
-        }
-
-        response = await client.post(
-            AI_ENDPOINT,
-            data=data,
-            headers={
-                "x-api-key": AI_API_KEY,
-            },
-        )
+    async with _ai_lock:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            data = {
+                "channel_id": AI_CHANNEL_ID,
+                "thread_id": thread_id,
+                "user_info": "{}",
+                "message": message,
+            }
+            response = await client.post(
+                AI_ENDPOINT,
+                data=data,
+                headers={"x-api-key": AI_API_KEY},
+            )
 
         if response.status_code != 200:
             raise HTTPException(
@@ -130,14 +146,28 @@ async def _call_ai(message: str) -> str:
                 detail=f"AI service error: {response.status_code}",
             )
 
-        return response.text
+        body = response.text
+        # The stream itself may carry a `type=error` event (e.g. rate limit) with HTTP 200.
+        if '"type": "error"' in body or '"type":"error"' in body:
+            for line in body.split("\n"):
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    obj = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if obj.get("type") == "error":
+                    content = obj.get("content", "")
+                    logger.warning(f"AI stream error event: {content}")
+                    if "rate limit" in content.lower() or "429" in content:
+                        raise AIRateLimit(content)
+                    raise HTTPException(status_code=502, detail=f"AI stream error: {content}")
+        return body
 
 
-def _parse_ai_response(raw: str) -> dict:
-    """Extract JSON from AI streaming response.
-    The API returns newline-delimited JSON objects with type=token for content chunks.
-    """
-    # Collect all token content from the stream
+def _extract_token_text(raw: str) -> str:
+    """Concatenate all `type=token` content chunks from the streaming response."""
     parts = []
     for line in raw.split("\n"):
         line = line.strip()
@@ -145,28 +175,141 @@ def _parse_ai_response(raw: str) -> dict:
             continue
         try:
             obj = json.loads(line)
-            if obj.get("type") == "token":
-                parts.append(obj.get("content", ""))
         except json.JSONDecodeError:
             continue
+        if obj.get("type") == "token":
+            parts.append(obj.get("content", ""))
+    return "".join(parts).replace("```json", "").replace("```", "").strip()
 
-    text = "".join(parts)
 
-    # Remove markdown code fences if present
-    text = text.replace("```json", "").replace("```", "").strip()
+def _repair_truncated_json(text: str):
+    """Best-effort parse of a possibly-truncated JSON object.
 
-    # Find JSON object in the text
-    start = text.find("{")
-    end = text.rfind("}") + 1
-    if start == -1 or end == 0:
-        return None
-
-    json_str = text[start:end]
+    Walks the text tracking string/escape state and the container stack. Marks
+    a 'safe truncation point' after every fully-completed value (closed string
+    in value position, closed }/], or terminated primitive) and before every
+    `,`. If the input doesn't parse as-is, truncate to the last safe point,
+    drop a trailing comma, and append the missing closers.
+    """
+    text = text.strip()
+    if not text or text[0] != "{":
+        # Try to locate the first '{' anyway.
+        idx = text.find("{")
+        if idx == -1:
+            return None
+        text = text[idx:]
 
     try:
-        return json.loads(json_str)
+        return json.loads(text)
     except json.JSONDecodeError:
+        pass
+
+    stack: list[str] = []
+    in_str = False
+    esc = False
+    awaiting_value = False
+    safe = None  # length of usable prefix
+
+    n = len(text)
+    i = 0
+    while i < n:
+        ch = text[i]
+        if esc:
+            esc = False
+            i += 1
+            continue
+        if ch == "\\":
+            esc = True
+            i += 1
+            continue
+        if in_str:
+            if ch == '"':
+                in_str = False
+                # If this was a value (we were awaiting one), mark safe.
+                if awaiting_value:
+                    awaiting_value = False
+                    safe = i + 1
+            i += 1
+            continue
+        if ch == '"':
+            in_str = True
+            i += 1
+            continue
+        if ch == "{":
+            stack.append("{")
+            awaiting_value = False  # expecting a key next
+            i += 1
+            continue
+        if ch == "[":
+            stack.append("[")
+            awaiting_value = True  # array elements are values
+            i += 1
+            continue
+        if ch in "}]":
+            if stack:
+                stack.pop()
+            awaiting_value = False
+            safe = i + 1
+            if not stack:
+                # Root closed — try parsing the prefix.
+                try:
+                    return json.loads(text[:i + 1])
+                except json.JSONDecodeError:
+                    pass
+            i += 1
+            continue
+        if ch == ":":
+            awaiting_value = True
+            i += 1
+            continue
+        if ch == ",":
+            # Position immediately before the comma is safe.
+            safe = i
+            awaiting_value = (stack and stack[-1] == "[")
+            i += 1
+            continue
+        if ch in "-0123456789tfn":
+            # Read primitive up to the next structural char.
+            j = i
+            while j < n and text[j] not in ",}]":
+                j += 1
+            primitive = text[i:j].strip()
+            try:
+                json.loads(primitive)
+                awaiting_value = False
+                safe = j
+            except json.JSONDecodeError:
+                pass
+            i = j
+            continue
+        i += 1
+
+    if safe is None:
         return None
+
+    prefix = text[:safe].rstrip()
+    # Drop trailing comma(s) if present.
+    while prefix.endswith(","):
+        prefix = prefix[:-1].rstrip()
+
+    closers = "".join("}" if c == "{" else "]" for c in reversed(stack))
+    candidate = prefix + closers
+    try:
+        return json.loads(candidate)
+    except json.JSONDecodeError as e:
+        logger.warning(f"JSON repair failed: {e}. Tail of candidate: {candidate[-200:]!r}")
+        return None
+
+
+def _parse_ai_response(raw: str):
+    """Return list of repaired JSON candidates from the AI stream."""
+    text = _extract_token_text(raw)
+    if not text:
+        return []
+    repaired = _repair_truncated_json(text)
+    if repaired is not None:
+        return [repaired]
+    return []
 
 
 def _fallback_suggestions(destination: str, country: str = "") -> dict:
@@ -581,3 +724,720 @@ async def get_more_suggestions(
         raise
     except Exception:
         return {"attractions": {"free": [], "paid": []}, "food": []}
+
+
+# ─── Smart AI Itinerary ──────────────────────────────────────
+
+
+class ItineraryRequest(BaseModel):
+    trip_id: int
+    prompt: str  # e.g. "Vou a Atenas mas só quero estar lá 2 dias, o resto quero ver ilhas"
+
+
+class ItineraryModifyRequest(BaseModel):
+    trip_id: int
+    instruction: str  # e.g. "Não quero ir à ilha X" / "Quero menos praias e mais nightlife"
+
+
+class ItineraryReplaceDayRequest(BaseModel):
+    trip_id: int
+    day_number: int
+    new_location: str
+    extra: str = ""  # optional extra hint, e.g. "focus on beaches"
+
+
+def _profile_descriptor(user: models.User, travelers: int) -> str:
+    parts = [f"{travelers} traveler{'s' if travelers != 1 else ''}"]
+    if user.age:
+        parts.append(f"age {user.age}")
+    if user.is_student:
+        parts.append("student (EU student discounts apply where eligible)")
+    budget_map = {
+        "low": "tight budget — prefer free attractions, street food, hostels, public transport",
+        "mid": "moderate budget — mix of free and paid, casual restaurants, mid-range hotels",
+        "high": "comfortable budget — premium attractions, nice restaurants, taxis ok, 4-star hotels",
+    }
+    if user.budget_level in budget_map:
+        parts.append(budget_map[user.budget_level])
+    return ", ".join(parts)
+
+
+def _output_schema_text() -> str:
+    return (
+        '{\n'
+        '  "summary": "1-2 sentence trip summary",\n'
+        '  "rules": ["bullet rule 1 in Portuguese (PT-PT)", "bullet rule 2", ...],\n'
+        '  "country_tips": [\n'
+        '    {"title": "Short tip title (≤8 words, PT-PT)", "description": "1-2 sentences with concrete actionable info specific to the destination country. Include EXACT numbers (prices in EUR, ages, durations) and proper names of passes / cards / services.", "category": "saving"},\n'
+        '    {"title": "(another tip)", "description": "(...)", "category": "transport"}\n'
+        '  ],\n'
+        '  "total_estimated_cost": 850,\n'
+        '  "days": [\n'
+        '    {\n'
+        '      "day_number": 1,\n'
+        '      "date": "YYYY-MM-DD",\n'
+        '      "location": "City/Island name",\n'
+        '      "title": "Short day title (e.g. \\"Arrival & Acropolis\\")",\n'
+        '      "items": [\n'
+        '        {"type": "transport", "name": "Airport to center", "description": "Take Metro Line 3 from Athens Airport to Syntagma. ~40min.", "price": 9, "duration": "40min", "image_query": "Athens Metro"},\n'
+        '        {"type": "attraction", "name": "Acropolis", "description": "Iconic ancient citadel.", "neighborhood": "Plaka", "price": 20, "price_note": "Free for EU students <25", "duration": "3h", "image_query": "Acropolis Athens"},\n'
+        '        {"type": "food", "name": "O Thanasis", "description": "Famous souvlaki spot since 1964.", "neighborhood": "Monastiraki", "price": 12, "must_try": "Kebab plate", "image_query": "Monastiraki Athens"},\n'
+        '        {"type": "tip", "description": "Buy a 24h Athens transport pass for 4.50€."}\n'
+        '      ],\n'
+        '      "estimated_day_cost": 60\n'
+        '    }\n'
+        '  ]\n'
+        '}'
+    )
+
+
+def _shared_rules(nights_total: int) -> str:
+    return (
+        f"GENERAL RULES (apply ALWAYS):\n"
+        f"- Cover every single day from start_date to end_date inclusive ({nights_total + 1} days). NEVER skip or remove a day, even if it would be sparse — better to add more items than to drop the day.\n"
+        f"- This traveler moves FAST and wants to see EVERYTHING worth visiting. Pack each day densely: 8-12 items total — typically 4-6 attractions (mix of must-see landmarks AND hidden gems / viewpoints / markets / neighbourhoods to walk), 2-3 food/café/bar stops, 1-2 activities or experiences, plus the transport segments needed to chain them. NEVER be conservative — if a place is famous, scenic, photogenic, historic, quirky, or locally-loved, INCLUDE IT. Aim for the densest realistic day possible without making it impossible to do.\n"
+        f"- Order items chronologically within the day (morning → night).\n"
+        f'- "rules" must be a SHORT bullet list (3-7 items) in Portuguese (PT-PT) summarising EVERY constraint the user has expressed across ALL their instructions so far. Each bullet ≤ 12 words. Examples: "2 dias em Atenas (início e fim)", "Visitar ilhas baratas", "Sem nightlife", "Budget baixo (estudante)". Update them as new instructions arrive — merge with existing, do not lose old ones unless the user contradicts them.\n'
+        f'- "country_tips" must be a list of 8-15 useful, NON-OBVIOUS tips specific to the destination country (and the user profile). All written in Portuguese (PT-PT). Each tip has: "title" (short, ≤8 words), "description" (1-2 sentences with the actionable info, prices in EUR when relevant), and "category" (one of: saving, transport, culture, food, warning, practical). Examples of what to include: student discounts and the EXACT age cutoff, multi-day transport/ferry passes with prices, free-entry days at museums, scam warnings, water/wifi/ATM tips, tipping customs, useful local apps, time-saving advice (avoid lunch crowds, book online), seasonal tips, etiquette. Be SPECIFIC with numbers and names — generic platitudes are forbidden.\n'
+        f'- "total_estimated_cost" must equal the sum of all "estimated_day_cost" values. Be honest. If you include accommodation, add a tip explaining it.\n'
+        f"- Item types allowed: transport, attraction, food, activity, accommodation, tip.\n"
+        f"- Prices in EUR per person. If the profile qualifies for a discount (EU student <26 → free entry to most EU public museums and ancient sites), USE the discounted price as `price` and put the rationale in `price_note`.\n"
+        f"- image_query: short English query Wikipedia will resolve to a relevant photo (landmark + city, or dish + region).\n"
+        f"- Output ONLY raw JSON. No markdown fences. No commentary. No diff format — always the COMPLETE itinerary.\n"
+    )
+
+
+def _build_itinerary_prompt(trip: models.Trip, user: models.User, user_prompt: str) -> str:
+    nights = (trip.end_date - trip.start_date).days
+    profile = _profile_descriptor(user, trip.travelers or 1)
+    arrival_info = f" arriving around {trip.start_time}" if trip.start_time else ""
+    departure_info = f" departing around {trip.end_time}" if trip.end_time else ""
+
+    return (
+        f"You are a travel planner. Build a complete, MAXIMALLY DENSE day-by-day itinerary for someone who moves fast and wants to see absolutely everything cool.\n"
+        f"- Destination: {trip.destination}, {trip.country}\n"
+        f"- Dates: {trip.start_date.isoformat()} to {trip.end_date.isoformat()} ({nights} nights, {nights + 1} days){arrival_info}{departure_info}\n"
+        f"- Traveler profile: {profile}\n"
+        f"- Pace: FAST. They walk a lot, don't linger, and want quantity AND quality. Err on the side of MORE items per day, not fewer.\n\n"
+        f"User's request:\n\"{user_prompt}\"\n\n"
+        f"Tailor the plan to the request. Decide how many days in each place. If they mention islands/regions/side trips, include them. "
+        f"For each location include: must-see landmarks, hidden gems, viewpoints, the most-loved local food spots, markets, photogenic neighbourhoods to walk, and 1-2 unique experiences (sunset spot, free walking tour, rooftop bar, etc).\n\n"
+        f"Output ONLY this exact raw JSON (no markdown, no prose):\n"
+        f"{_output_schema_text()}\n\n"
+        f"{_shared_rules(nights)}"
+    )
+
+
+def _compact_itinerary_summary(itin: dict) -> str:
+    """A tiny summary of the current plan so the prompt isn't dominated by JSON."""
+    lines = []
+    for d in itin.get("days", []):
+        if not isinstance(d, dict):
+            continue
+        n = d.get("day_number", "?")
+        loc = d.get("location", "?")
+        title = d.get("title", "")
+        item_names = [i.get("name", "?") for i in d.get("items", []) if isinstance(i, dict)]
+        names_str = ", ".join(item_names[:10]) if item_names else "(empty)"
+        lines.append(f"  Day {n} — {loc} — \"{title}\" — items: {names_str}")
+    return "\n".join(lines) or "  (empty)"
+
+
+def _build_modify_prompt(
+    trip: models.Trip,
+    user: models.User,
+    current_itinerary: dict,
+    instruction: str,
+    history: list[str],
+) -> str:
+    nights = (trip.end_date - trip.start_date).days
+    profile = _profile_descriptor(user, trip.travelers or 1)
+    history_block = "\n".join(f"  {i + 1}. \"{h}\"" for i, h in enumerate(history)) or "  (none)"
+    summary = _compact_itinerary_summary(current_itinerary)
+    expected_days = nights + 1
+
+    return (
+        f"You are editing an existing travel itinerary.\n"
+        f"Trip: {trip.destination}, {trip.country} ({trip.start_date} to {trip.end_date}, {expected_days} days total)\n"
+        f"Traveler profile: {profile}\n\n"
+        f"FULL HISTORY of the user's instructions (oldest → newest). EVERY one still applies unless directly contradicted by a later one:\n"
+        f"{history_block}\n\n"
+        f"╔════════════════════════════════════════════════════════════════╗\n"
+        f"║ LATEST INSTRUCTION — THIS IS WHAT YOU MUST APPLY NOW:          ║\n"
+        f"╚════════════════════════════════════════════════════════════════╝\n"
+        f"\"{instruction}\"\n\n"
+        f"Current plan (compact summary — NOT the output schema, just so you know what's there):\n"
+        f"{summary}\n\n"
+        f"HOW TO APPLY THE INSTRUCTION (read carefully):\n"
+        f"- If the instruction names a SPECIFIC DAY and a SPECIFIC LOCATION (e.g. \"dia 4 in Sounion\", \"day 2 ilha\"), you MUST set that day's `location` to the requested place and refill its `items` with attractions/food/transport that match the new place. Do NOT keep the old items from the previous location. NEVER keep \"Aegina\" when the user explicitly said \"Sounion\".\n"
+        f"- If two days in the current plan are duplicates (same location, similar items), and the user wants \"2 islands\", make them DIFFERENT islands (e.g. Aegina + Hydra, or Aegina + Poros — pick from Saronic islands when destination is Athens).\n"
+        f"- If the latest instruction says \"day X in Y\" or \"day X em Y\", treat it as a HARD requirement.\n"
+        f"- ALL previous instructions still apply. Don't lose them.\n\n"
+        f"OUTPUT RULES:\n"
+        f"- Output the COMPLETE updated itinerary as ONE JSON object — every day from 1 to {expected_days}, every item, full structure. NEVER partial. NEVER a diff.\n"
+        f"- Keep EXACTLY {expected_days} days. NEVER remove a day.\n"
+        f"- Update the \"rules\" array to reflect the FULL history.\n"
+        f'- "total_estimated_cost" = sum of "estimated_day_cost" values.\n\n'
+        f"Output schema (raw JSON, no fences, no prose, NOTHING before the opening brace):\n"
+        f"{_output_schema_text()}\n\n"
+        f"{_shared_rules(nights)}\n\n"
+        f"REMINDER — the user's latest instruction was: \"{instruction}\". Apply it literally."
+    )
+
+
+def _validate_itinerary(data: dict) -> bool:
+    """Mutates `data` to fill in safe defaults for missing optional keys."""
+    if not isinstance(data, dict):
+        return False
+    days = data.get("days")
+    if not isinstance(days, list) or not days:
+        return False
+    for d in days:
+        if not isinstance(d, dict):
+            return False
+        d.setdefault("items", [])
+        if not isinstance(d["items"], list):
+            d["items"] = []
+    data.setdefault("summary", "")
+    rules = data.get("rules")
+    if not isinstance(rules, list):
+        data["rules"] = []
+    else:
+        data["rules"] = [str(r) for r in rules if r]
+
+    tips = data.get("country_tips")
+    if not isinstance(tips, list):
+        data["country_tips"] = []
+    else:
+        cleaned = []
+        valid_cats = {"saving", "transport", "culture", "food", "warning", "practical"}
+        for t in tips:
+            if not isinstance(t, dict):
+                continue
+            title = str(t.get("title", "")).strip()
+            description = str(t.get("description", "")).strip()
+            if not title or not description:
+                continue
+            category = str(t.get("category", "practical")).strip().lower()
+            if category not in valid_cats:
+                category = "practical"
+            cleaned.append({"title": title, "description": description, "category": category})
+        data["country_tips"] = cleaned
+    return True
+
+
+def _recompute_total(itin: dict) -> None:
+    """Override total_estimated_cost with the sum of estimated_day_cost values."""
+    total = 0
+    for d in itin.get("days", []):
+        v = d.get("estimated_day_cost")
+        if isinstance(v, (int, float)):
+            total += v
+    if total > 0:
+        itin["total_estimated_cost"] = round(total)
+
+
+def _ensure_all_days(parsed: dict, trip: models.Trip, fallback: dict | None = None) -> int:
+    """Make sure parsed['days'] covers every day from start_date to end_date.
+
+    Missing days are filled from `fallback` (previous itinerary) when available,
+    otherwise with a placeholder that has the correct date so the user can ask
+    the AI to fill it in. Returns the number of placeholder days inserted.
+    """
+    expected = (trip.end_date - trip.start_date).days + 1
+    new_by_num = {d.get("day_number"): d for d in parsed.get("days", []) if isinstance(d, dict)}
+    fb_by_num = {}
+    if fallback:
+        fb_by_num = {d.get("day_number"): d for d in fallback.get("days", []) if isinstance(d, dict)}
+
+    merged = []
+    placeholders = 0
+    for n in range(1, expected + 1):
+        day_date = (trip.start_date + timedelta(days=n - 1)).isoformat()
+        day = new_by_num.get(n) or fb_by_num.get(n)
+        if day is None:
+            placeholders += 1
+            day = {
+                "day_number": n,
+                "date": day_date,
+                "location": trip.destination,
+                "title": f"Dia {n} (por preencher)",
+                "items": [],
+                "estimated_day_cost": 0,
+                "incomplete": True,
+            }
+        else:
+            day["day_number"] = n
+            if not day.get("date"):
+                day["date"] = day_date
+            day.setdefault("location", trip.destination)
+            day.setdefault("title", f"Dia {n}")
+            day.setdefault("items", [])
+            if not isinstance(day["items"], list):
+                day["items"] = []
+        merged.append(day)
+    parsed["days"] = merged
+    if placeholders:
+        logger.warning(
+            f"Inserted {placeholders} placeholder day(s) for trip {trip.id} "
+            f"(expected {expected}, AI returned {len(new_by_num)})"
+        )
+    return placeholders
+
+
+def _load_history(trip: models.Trip) -> list[str]:
+    if not trip.itinerary_history_json:
+        return []
+    try:
+        data = json.loads(trip.itinerary_history_json)
+        return [str(x) for x in data if x] if isinstance(data, list) else []
+    except json.JSONDecodeError:
+        return []
+
+
+MIN_ITEMS_PER_DAY = 5
+
+
+def _build_single_day_prompt(
+    trip: models.Trip,
+    user: models.User,
+    parsed: dict,
+    day_num: int,
+    user_history: list[str],
+) -> str:
+    """Prompt that asks the AI to fill a SINGLE day with 8-12 items.
+
+    The trick: small output → no truncation. We pass the full plan as context
+    so the AI keeps it consistent with the rest, but only returns one day.
+    """
+    profile = _profile_descriptor(user, trip.travelers or 1)
+    history_block = "\n".join(f"  {i + 1}. \"{h}\"" for i, h in enumerate(user_history)) or "  (none)"
+
+    target_day = next((d for d in parsed.get("days", []) if d.get("day_number") == day_num), None)
+    target_date = (target_day or {}).get("date") or (trip.start_date + timedelta(days=day_num - 1)).isoformat()
+    target_loc = (target_day or {}).get("location") or trip.destination
+    target_title = (target_day or {}).get("title") or ""
+
+    other_days_summary = []
+    for d in parsed.get("days", []):
+        if d.get("day_number") == day_num:
+            continue
+        names = [it.get("name") for it in d.get("items", []) if it.get("name")]
+        other_days_summary.append({
+            "day_number": d.get("day_number"),
+            "date": d.get("date"),
+            "location": d.get("location"),
+            "title": d.get("title"),
+            "item_names": names[:15],
+        })
+
+    return (
+        f"You are filling in ONE single day of an existing travel plan.\n"
+        f"Trip: {trip.destination}, {trip.country}\n"
+        f"Traveler profile: {profile}\n\n"
+        f"FULL HISTORY of user instructions (oldest → newest, ALL apply):\n{history_block}\n\n"
+        f"Other days already in the plan (so you DON'T repeat their attractions in this day):\n"
+        f"{json.dumps(other_days_summary, ensure_ascii=False)}\n\n"
+        f"THIS DAY (day {day_num}, date {target_date}):\n"
+        f"- Suggested location (from previous plan): \"{target_loc}\"\n"
+        f"- Suggested title: \"{target_title}\"\n\n"
+        f"⚠ IMPORTANT — read the history above. If the user explicitly asked for THIS DAY to be in a different location (e.g. \"dia {day_num} em Sounion\", \"day {day_num} in Y\"), you MUST OVERRIDE the suggested location with what the user asked, and fill the items accordingly. The suggested location is only a starting hint — the history WINS.\n"
+        f"- If 2 days both ended up in the same location and the user wanted them different (e.g. \"2 different islands\"), pick a different one for this day.\n\n"
+        f"Output ONLY raw JSON for this single day (no markdown, no prose, no diff):\n"
+        f'{{\n'
+        f'  "day_number": {day_num},\n'
+        f'  "date": "{target_date}",\n'
+        f'  "location": "Final chosen location",\n'
+        f'  "title": "Short day title",\n'
+        f'  "items": [ ...8 to 12 items: transport + attractions + food + activities, ordered morning→night... ],\n'
+        f'  "estimated_day_cost": NN\n'
+        f'}}\n\n'
+        f"Item types: transport, attraction, food, activity, accommodation, tip. "
+        f"Schema per item: type, name, description, neighborhood, price (EUR), price_note (if discount applied), duration, image_query (short EN), must_try (food only). "
+        f"Be DENSE: 8-12 items. Must-see + hidden gems + viewpoints + local food + 1-2 unique experiences. "
+        f"EU student <26 → 0 price + price_note rationale for most EU public museums. "
+        f"Output JUST the JSON object for this one day."
+    )
+
+
+def _validate_single_day(d) -> bool:
+    if not isinstance(d, dict):
+        return False
+    if "items" not in d or not isinstance(d["items"], list):
+        return False
+    return True
+
+
+async def _autofill_incomplete_days(
+    parsed: dict,
+    trip: models.Trip,
+    user: models.User,
+    history: list[str],
+    max_calls: int = 6,
+) -> int:
+    """For every day below MIN_ITEMS_PER_DAY items, ask the AI to fill it.
+
+    Each call returns a SHORT response (one day, ~8-12 items) so we don't hit
+    the truncation problem. Returns the number of days actually filled.
+    """
+    incomplete = [
+        d.get("day_number")
+        for d in parsed.get("days", [])
+        if isinstance(d, dict) and len(d.get("items", []) or []) < MIN_ITEMS_PER_DAY
+    ]
+    if not incomplete:
+        return 0
+
+    filled = 0
+    for day_num in incomplete[:max_calls]:
+        prompt = _build_single_day_prompt(trip, user, parsed, day_num, history)
+        try:
+            raw = await _call_ai(prompt)
+        except AIRateLimit:
+            logger.warning(f"Auto-fill day {day_num} hit rate limit, skipping.")
+            continue
+        except Exception as e:
+            logger.warning(f"Auto-fill day {day_num} failed: {e}")
+            continue
+
+        candidates = _parse_ai_response(raw)
+        day_data = next((c for c in candidates if _validate_single_day(c)), None)
+        if not day_data:
+            logger.warning(f"Auto-fill day {day_num}: no valid JSON in response.")
+            continue
+
+        day_data["day_number"] = day_num
+        day_data.pop("incomplete", None)
+        for i, d in enumerate(parsed.get("days", [])):
+            if d.get("day_number") == day_num:
+                parsed["days"][i] = day_data
+                break
+        filled += 1
+        logger.warning(
+            f"Auto-filled day {day_num}: location='{day_data.get('location')}', "
+            f"{len(day_data.get('items', []))} items."
+        )
+
+    # Detect duplicate locations across days and log (the model sometimes
+    # repeats a location when the user asked for variety).
+    locs_seen = {}
+    for d in parsed.get("days", []):
+        loc = (d.get("location") or "").strip().lower()
+        if not loc:
+            continue
+        locs_seen.setdefault(loc, []).append(d.get("day_number"))
+    dupes = {loc: nums for loc, nums in locs_seen.items() if len(nums) > 1}
+    if dupes:
+        logger.warning(f"Duplicate locations detected in trip {trip.id}: {dupes}")
+
+    return filled
+
+
+async def _generate_with_retry(prompt: str, attempts: int = 2) -> dict | None:
+    """Try the AI a few times. Raises HTTPException(429) if rate-limited persistently."""
+    rate_limit_count = 0
+    for i in range(attempts):
+        try:
+            raw = await _call_ai(prompt)
+        except AIRateLimit as e:
+            rate_limit_count += 1
+            logger.warning(f"AI rate limit (attempt {i + 1}): {e}.")
+            if i < attempts - 1:
+                wait = 15
+                logger.info(f"Backing off {wait}s before retry.")
+                await asyncio.sleep(wait)
+            continue
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.warning(f"AI call failed (attempt {i + 1}): {e}")
+            continue
+
+        text = _extract_token_text(raw)
+        candidates = _parse_ai_response(raw)
+        logger.warning(
+            f"AI attempt {i + 1}: raw={len(raw)}B, text={len(text)}B, "
+            f"candidates={len(candidates)}. "
+            f"Text head: {text[:300]!r} ... Tail: {text[-300:]!r}"
+        )
+
+        for cand in candidates:
+            if _validate_itinerary(cand):
+                return cand
+
+        if candidates:
+            sample_keys = list(candidates[0].keys()) if isinstance(candidates[0], dict) else []
+            sizes = [
+                (i, list(c.keys()) if isinstance(c, dict) else type(c).__name__)
+                for i, c in enumerate(candidates)
+            ]
+            logger.warning(
+                f"Attempt {i + 1}: {len(candidates)} JSON blocks found but none validated. "
+                f"Blocks: {sizes}. First block sample: {json.dumps(candidates[0], ensure_ascii=False)[:500]}"
+            )
+            try:
+                with open("/tmp/travel-ai-last-bad.json", "w") as f:
+                    f.write("=== EXTRACTED TEXT ===\n")
+                    f.write(text)
+                    f.write("\n\n=== CANDIDATES ===\n")
+                    f.write(json.dumps(candidates, ensure_ascii=False, indent=2))
+            except Exception:
+                pass
+        else:
+            # No JSON at all? Dump full text for inspection.
+            try:
+                with open("/tmp/travel-ai-last-bad.json", "w") as f:
+                    f.write("=== EXTRACTED TEXT (no JSON candidates) ===\n")
+                    f.write(text)
+            except Exception:
+                pass
+
+    if rate_limit_count == attempts:
+        raise HTTPException(
+            status_code=429,
+            detail="A IA está com rate limit. Espera ~30 segundos e tenta de novo.",
+        )
+    return None
+
+
+@router.post("/itinerary")
+async def generate_itinerary(
+    req: ItineraryRequest,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    trip = (
+        db.query(models.Trip)
+        .filter(models.Trip.id == req.trip_id, models.Trip.user_id == current_user.id)
+        .first()
+    )
+    if not trip:
+        raise HTTPException(status_code=404, detail="Trip not found")
+
+    prompt = _build_itinerary_prompt(trip, current_user, req.prompt)
+    parsed = await _generate_with_retry(prompt)
+    if not parsed:
+        raise HTTPException(
+            status_code=502,
+            detail="A IA não conseguiu gerar um plano válido (resposta truncada ou inválida). Tenta com uma descrição mais curta ou tenta de novo.",
+        )
+
+    _ensure_all_days(parsed, trip)
+    # Make sure every day has enough items — fill the thin/empty ones via
+    # single-day AI calls (which don't get truncated).
+    await _autofill_incomplete_days(parsed, trip, current_user, [req.prompt])
+    _recompute_total(parsed)
+    trip.itinerary_json = json.dumps(parsed, ensure_ascii=False)
+    trip.itinerary_prompt = req.prompt
+    trip.itinerary_history_json = json.dumps([req.prompt], ensure_ascii=False)
+    db.commit()
+
+    return parsed
+
+
+@router.post("/itinerary/modify")
+async def modify_itinerary(
+    req: ItineraryModifyRequest,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    trip = (
+        db.query(models.Trip)
+        .filter(models.Trip.id == req.trip_id, models.Trip.user_id == current_user.id)
+        .first()
+    )
+    if not trip:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    if not trip.itinerary_json:
+        raise HTTPException(status_code=400, detail="No existing itinerary to modify. Generate one first.")
+
+    try:
+        current = json.loads(trip.itinerary_json)
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=500, detail="Stored itinerary is corrupted")
+
+    history = _load_history(trip)
+    history.append(req.instruction)
+
+    prompt = _build_modify_prompt(trip, current_user, current, req.instruction, history)
+    parsed = await _generate_with_retry(prompt)
+    if not parsed:
+        raise HTTPException(
+            status_code=502,
+            detail="A IA não conseguiu aplicar a alteração (resposta truncada ou inválida). Tenta uma instrução mais simples ou tenta de novo.",
+        )
+
+    _ensure_all_days(parsed, trip, fallback=current)
+    await _autofill_incomplete_days(parsed, trip, current_user, history)
+    _recompute_total(parsed)
+    trip.itinerary_json = json.dumps(parsed, ensure_ascii=False)
+    trip.itinerary_history_json = json.dumps(history, ensure_ascii=False)
+    db.commit()
+
+    return parsed
+
+
+@router.post("/itinerary/replace-day")
+async def replace_day(
+    req: ItineraryReplaceDayRequest,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Surgically rewrite a single day in a new location.
+
+    Bypasses the full-plan rewrite entirely — sends only the target day to the
+    AI with a strong, focused prompt. No truncation, no chance of the model
+    ignoring the instruction because it got buried in the full JSON.
+    """
+    trip = (
+        db.query(models.Trip)
+        .filter(models.Trip.id == req.trip_id, models.Trip.user_id == current_user.id)
+        .first()
+    )
+    if not trip:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    if not trip.itinerary_json:
+        raise HTTPException(status_code=400, detail="No itinerary to edit. Generate one first.")
+
+    try:
+        current = json.loads(trip.itinerary_json)
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=500, detail="Stored itinerary is corrupted")
+
+    expected_days = (trip.end_date - trip.start_date).days + 1
+    if req.day_number < 1 or req.day_number > expected_days:
+        raise HTTPException(status_code=400, detail=f"day_number must be between 1 and {expected_days}")
+
+    new_loc = req.new_location.strip()
+    if not new_loc:
+        raise HTTPException(status_code=400, detail="new_location is required")
+
+    target_date = (trip.start_date + timedelta(days=req.day_number - 1)).isoformat()
+    profile = _profile_descriptor(current_user, trip.travelers or 1)
+    history = _load_history(trip)
+    extra_block = f"\nADDITIONAL HINT FROM USER: \"{req.extra}\"" if req.extra else ""
+
+    # Names of items already in other days, so the AI doesn't repeat them.
+    other_names = []
+    for d in current.get("days", []):
+        if d.get("day_number") == req.day_number:
+            continue
+        for it in d.get("items", []):
+            if isinstance(it, dict) and it.get("name"):
+                other_names.append(it["name"])
+
+    prompt = (
+        f"You are rewriting ONE day of a travel itinerary in a NEW location.\n"
+        f"Trip base: {trip.destination}, {trip.country}\n"
+        f"Traveler profile: {profile}\n\n"
+        f"╔════════════════════════════════════════════════════════════════╗\n"
+        f"║ HARD REQUIREMENT — DO THIS LITERALLY:                          ║\n"
+        f"║ Generate day {req.day_number} ({target_date}) entirely in:     ║\n"
+        f"║   →  \"{new_loc}\"                                              ║\n"
+        f"╚════════════════════════════════════════════════════════════════╝\n"
+        f"All items in this day must take place IN OR DIRECTLY RELATED TO \"{new_loc}\". "
+        f"Include the transport from {trip.destination} to {new_loc} as the first item if it isn't already in the same city. "
+        f"Include landmark attractions, hidden gems, viewpoints, food spots, and 1-2 activities that exist IN {new_loc}. "
+        f"DO NOT include anything from a different city/island."
+        f"{extra_block}\n\n"
+        f"Already-used spot names in other days (do not repeat): {json.dumps(other_names[:40], ensure_ascii=False)}\n\n"
+        f"User's overall history of instructions (for tone/budget context):\n"
+        f"{chr(10).join(f'  - {h}' for h in history) or '  (none)'}\n\n"
+        f"Output ONLY raw JSON for this single day:\n"
+        f'{{\n'
+        f'  "day_number": {req.day_number},\n'
+        f'  "date": "{target_date}",\n'
+        f'  "location": "{new_loc}",\n'
+        f'  "title": "Short day title mentioning {new_loc}",\n'
+        f'  "items": [ ...8 to 12 items, ordered morning→night... ],\n'
+        f'  "estimated_day_cost": NN\n'
+        f'}}\n\n'
+        f"Item schema: type (transport/attraction/food/activity/accommodation/tip), name, description, neighborhood, "
+        f"price (EUR per person), price_note (if discount), duration, image_query (short EN), must_try (food only). "
+        f"EU student <26 → 0 price + price_note. "
+        f"Output JUST the JSON object."
+    )
+
+    raw = await _call_ai(prompt)
+    candidates = _parse_ai_response(raw)
+    day_data = next((c for c in candidates if _validate_single_day(c)), None)
+
+    if not day_data:
+        logger.warning(f"replace-day: no valid JSON. Text head: {_extract_token_text(raw)[:200]!r}")
+        raise HTTPException(
+            status_code=502,
+            detail="A IA não conseguiu gerar o dia. Tenta de novo ou usa uma localização mais clara.",
+        )
+
+    # Force the expected metadata so the AI can't drift.
+    day_data["day_number"] = req.day_number
+    day_data["date"] = target_date
+    day_data["location"] = new_loc
+    day_data.pop("incomplete", None)
+
+    # Replace in the stored plan.
+    days = current.get("days", [])
+    replaced = False
+    for i, d in enumerate(days):
+        if d.get("day_number") == req.day_number:
+            days[i] = day_data
+            replaced = True
+            break
+    if not replaced:
+        days.append(day_data)
+        days.sort(key=lambda d: d.get("day_number", 0))
+    current["days"] = days
+
+    # Update rules implicitly via a history entry that records the choice.
+    history.append(f"Dia {req.day_number} → {new_loc}")
+    _recompute_total(current)
+    trip.itinerary_json = json.dumps(current, ensure_ascii=False)
+    trip.itinerary_history_json = json.dumps(history, ensure_ascii=False)
+    db.commit()
+
+    return current
+
+
+@router.get("/itinerary/{trip_id}")
+def get_itinerary(
+    trip_id: int,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    trip = (
+        db.query(models.Trip)
+        .filter(models.Trip.id == trip_id, models.Trip.user_id == current_user.id)
+        .first()
+    )
+    if not trip:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    if not trip.itinerary_json:
+        return {"itinerary": None, "prompt": None, "history": []}
+    try:
+        return {
+            "itinerary": json.loads(trip.itinerary_json),
+            "prompt": trip.itinerary_prompt,
+            "history": _load_history(trip),
+        }
+    except json.JSONDecodeError:
+        return {"itinerary": None, "prompt": trip.itinerary_prompt, "history": _load_history(trip)}
+
+
+@router.delete("/itinerary/{trip_id}")
+def delete_itinerary(
+    trip_id: int,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    trip = (
+        db.query(models.Trip)
+        .filter(models.Trip.id == trip_id, models.Trip.user_id == current_user.id)
+        .first()
+    )
+    if not trip:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    trip.itinerary_json = None
+    trip.itinerary_prompt = None
+    trip.itinerary_history_json = None
+    db.commit()
+    return {"ok": True}

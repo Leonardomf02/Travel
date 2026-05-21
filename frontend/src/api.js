@@ -2,22 +2,30 @@ const API_URL = '/api';
 
 class ApiClient {
   constructor() {
-    this.token = localStorage.getItem('token');
+    this.token = localStorage.getItem('token') || sessionStorage.getItem('token');
   }
 
-  setToken(token) {
+  setToken(token, { remember = true } = {}) {
     this.token = token;
     if (token) {
-      localStorage.setItem('token', token);
+      if (remember) {
+        localStorage.setItem('token', token);
+        sessionStorage.removeItem('token');
+      } else {
+        sessionStorage.setItem('token', token);
+        localStorage.removeItem('token');
+      }
     } else {
       localStorage.removeItem('token');
+      sessionStorage.removeItem('token');
     }
   }
 
   async request(endpoint, options = {}) {
+    const { signal, ...rest } = options;
     const headers = {
       'Content-Type': 'application/json',
-      ...options.headers,
+      ...rest.headers,
     };
 
     if (this.token) {
@@ -25,8 +33,9 @@ class ApiClient {
     }
 
     const response = await fetch(`${API_URL}${endpoint}`, {
-      ...options,
+      ...rest,
       headers,
+      signal,
     });
 
     if (response.status === 401) {
@@ -43,26 +52,29 @@ class ApiClient {
     return response.json();
   }
 
-  get(endpoint) {
-    return this.request(endpoint);
+  get(endpoint, options = {}) {
+    return this.request(endpoint, options);
   }
 
-  post(endpoint, data) {
+  post(endpoint, data, options = {}) {
     return this.request(endpoint, {
+      ...options,
       method: 'POST',
       body: JSON.stringify(data),
     });
   }
 
-  put(endpoint, data) {
+  put(endpoint, data, options = {}) {
     return this.request(endpoint, {
+      ...options,
       method: 'PUT',
       body: JSON.stringify(data),
     });
   }
 
-  delete(endpoint) {
+  delete(endpoint, options = {}) {
     return this.request(endpoint, {
+      ...options,
       method: 'DELETE',
     });
   }

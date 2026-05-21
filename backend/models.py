@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Float, Date, DateTime, ForeignKey, Text
+from sqlalchemy import Column, Integer, String, Float, Date, DateTime, ForeignKey, Text, Boolean
 from sqlalchemy.orm import relationship
 from datetime import datetime
 
@@ -13,6 +13,11 @@ class User(Base):
     email = Column(String(255), unique=True, index=True, nullable=False)
     password_hash = Column(String(255), nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+    # Travel profile (used by AI itinerary to adjust pricing/suggestions)
+    is_student = Column(Boolean, default=False)
+    age = Column(Integer, nullable=True)
+    budget_level = Column(String(10), nullable=True)  # "low" | "mid" | "high"
 
     visited_places = relationship("VisitedPlace", back_populates="user", cascade="all, delete-orphan")
     trips = relationship("Trip", back_populates="user", cascade="all, delete-orphan")
@@ -63,6 +68,8 @@ class Trip(Base):
     country = Column(String(100), nullable=False)
     start_date = Column(Date, nullable=False)
     end_date = Column(Date, nullable=False)
+    start_time = Column(String(5), nullable=True)  # "HH:MM" — arrival time at destination
+    end_time = Column(String(5), nullable=True)    # "HH:MM" — departure time from destination
     travelers = Column(Integer, default=1)
     notes = Column(Text, nullable=True)
     rating_overall = Column(Integer, nullable=True)
@@ -71,6 +78,9 @@ class Trip(Base):
     rating_sights = Column(Integer, nullable=True)
     rating_girls = Column(Integer, nullable=True)
     review_notes = Column(Text, nullable=True)
+    itinerary_json = Column(Text, nullable=True)  # serialized AI itinerary
+    itinerary_prompt = Column(Text, nullable=True)  # initial user prompt
+    itinerary_history_json = Column(Text, nullable=True)  # JSON list of all user instructions (initial + modifies)
     created_at = Column(DateTime, default=datetime.utcnow)
 
     user = relationship("User", back_populates="trips")

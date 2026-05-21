@@ -9,6 +9,7 @@ import FlightExplorer from './pages/FlightExplorer';
 import VisitedPlaces from './pages/VisitedPlaces';
 import TripPlanner from './pages/TripPlanner';
 import TripDetail from './pages/TripDetail';
+import Profile from './pages/Profile';
 
 export default function App() {
   const { loading } = useAuth();
@@ -38,6 +39,7 @@ export default function App() {
         <Route path="visited" element={<VisitedPlaces />} />
         <Route path="trips" element={<TripPlanner />} />
         <Route path="trips/:id" element={<TripDetail />} />
+        <Route path="profile" element={<Profile />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

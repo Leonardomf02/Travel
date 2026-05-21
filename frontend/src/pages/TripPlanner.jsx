@@ -80,6 +80,8 @@ export default function TripPlanner() {
     country: '',
     start_date: '',
     end_date: '',
+    start_time: '',
+    end_time: '',
     travelers: 1,
     notes: '',
   });
@@ -194,7 +196,7 @@ export default function TripPlanner() {
     try {
       await api.post('/trips', payload);
       await loadTrips();
-      setForm({ destination: '', country: '', start_date: '', end_date: '', travelers: 1, notes: '' });
+      setForm({ destination: '', country: '', start_date: '', end_date: '', start_time: '', end_time: '', travelers: 1, notes: '' });
       setShowForm(false);
     } catch (err) {
       setError(err.message || 'Não foi possível criar a viagem.');
@@ -344,6 +346,24 @@ export default function TripPlanner() {
                 onChange={(e) => setForm({ ...form, end_date: e.target.value })}
                 className="input"
                 required
+              />
+            </div>
+            <div>
+              <label className="label">Hora chegada <span className="font-normal text-slate-400 text-xs">(opcional)</span></label>
+              <input
+                type="time"
+                value={form.start_time}
+                onChange={(e) => setForm({ ...form, start_time: e.target.value })}
+                className="input"
+              />
+            </div>
+            <div>
+              <label className="label">Hora partida <span className="font-normal text-slate-400 text-xs">(opcional)</span></label>
+              <input
+                type="time"
+                value={form.end_time}
+                onChange={(e) => setForm({ ...form, end_time: e.target.value })}
+                className="input"
               />
             </div>
             <div>

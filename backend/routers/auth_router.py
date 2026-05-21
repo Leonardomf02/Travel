@@ -51,3 +51,20 @@ def login(credentials: schemas.UserLogin, db: Session = Depends(get_db)):
 @router.get("/me", response_model=schemas.UserResponse)
 def get_me(current_user: models.User = Depends(get_current_user)):
     return current_user
+
+
+@router.put("/profile", response_model=schemas.UserResponse)
+def update_profile(
+    data: schemas.UserProfileUpdate,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if data.budget_level is not None and data.budget_level not in {"low", "mid", "high"}:
+        raise HTTPException(status_code=400, detail="budget_level must be low, mid, or high")
+
+    for field, value in data.model_dump(exclude_unset=True).items():
+        setattr(current_user, field, value)
+
+    db.commit()
+    db.refresh(current_user)
+    return current_user

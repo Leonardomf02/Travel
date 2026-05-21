@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { api } from '../api';
+import { useAuth } from '../context/AuthContext';
+import AIItinerary from '../components/AIItinerary';
 import {
   ArrowLeft,
   Calendar,
@@ -28,6 +30,7 @@ import {
   ShoppingBag,
   Map as MapIcon,
   Sparkles,
+  Wand2,
   Users,
   ChevronLeft,
   ChevronRight,
@@ -271,6 +274,7 @@ function WikiGallery({ query, className, fallbackIcon: FallbackIcon = MapPin }) 
 export default function TripDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [trip, setTrip] = useState(null);
   const [suggestions, setSuggestions] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -465,6 +469,7 @@ export default function TripDetail() {
 
   const tabs = [
     { key: 'overview', label: 'Resumo', icon: Eye },
+    { key: 'plan', label: 'Plano IA', icon: Wand2 },
     { key: 'attractions', label: 'Sítios', icon: MapPin },
     { key: 'food', label: 'Comida', icon: Utensils },
     { key: 'accommodation', label: 'Alojamento', icon: Home },
@@ -507,6 +512,15 @@ export default function TripDetail() {
               <span>
                 {nights} noite{nights !== 1 ? 's' : ''}
               </span>
+              {(trip.start_time || trip.end_time) && (
+                <>
+                  <span className="text-slate-300">•</span>
+                  <span className="flex items-center gap-1">
+                    <Clock className="w-3.5 h-3.5" />
+                    {trip.start_time || '?'} → {trip.end_time || '?'}
+                  </span>
+                </>
+              )}
               {trip.travelers > 1 && (
                 <>
                   <span className="text-slate-300">•</span>
@@ -528,6 +542,8 @@ export default function TripDetail() {
                   country: trip.country,
                   start_date: trip.start_date,
                   end_date: trip.end_date,
+                  start_time: trip.start_time || '',
+                  end_time: trip.end_time || '',
                   travelers: trip.travelers || 1,
                   notes: trip.notes || '',
                 });
@@ -592,6 +608,28 @@ export default function TripDetail() {
                 }
                 className="input"
                 required
+              />
+            </div>
+            <div>
+              <label className="label">Hora chegada <span className="font-normal text-slate-400 text-xs">(opcional)</span></label>
+              <input
+                type="time"
+                value={editForm.start_time || ''}
+                onChange={(e) =>
+                  setEditForm({ ...editForm, start_time: e.target.value })
+                }
+                className="input"
+              />
+            </div>
+            <div>
+              <label className="label">Hora partida <span className="font-normal text-slate-400 text-xs">(opcional)</span></label>
+              <input
+                type="time"
+                value={editForm.end_time || ''}
+                onChange={(e) =>
+                  setEditForm({ ...editForm, end_time: e.target.value })
+                }
+                className="input"
               />
             </div>
             <div>
@@ -718,6 +756,8 @@ export default function TripDetail() {
           )}
         </div>
       )}
+
+      {activeTab === 'plan' && <AIItinerary trip={trip} profile={user} />}
 
       {activeTab === 'attractions' && (
         loadingSuggestions ? (

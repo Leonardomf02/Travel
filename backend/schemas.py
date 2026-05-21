@@ -24,6 +24,15 @@ class UserResponse(BaseModel):
     name: str
     email: str
     created_at: datetime
+    is_student: bool = False
+    age: Optional[int] = None
+    budget_level: Optional[str] = None
+
+
+class UserProfileUpdate(BaseModel):
+    is_student: Optional[bool] = None
+    age: Optional[int] = None
+    budget_level: Optional[str] = None  # "low" | "mid" | "high"
 
 
 class Token(BaseModel):
@@ -109,6 +118,8 @@ class TripCreate(BaseModel):
     country: str
     start_date: date
     end_date: date
+    start_time: Optional[str] = None
+    end_time: Optional[str] = None
     travelers: int = 1
     notes: Optional[str] = None
 
@@ -118,6 +129,8 @@ class TripUpdate(BaseModel):
     country: Optional[str] = None
     start_date: Optional[date] = None
     end_date: Optional[date] = None
+    start_time: Optional[str] = None
+    end_time: Optional[str] = None
     travelers: Optional[int] = None
     notes: Optional[str] = None
 
@@ -130,6 +143,8 @@ class TripResponse(BaseModel):
     country: str
     start_date: date
     end_date: date
+    start_time: Optional[str] = None
+    end_time: Optional[str] = None
     travelers: int = 1
     notes: Optional[str] = None
     expenses: List[TripExpenseResponse] = []
@@ -149,10 +164,8 @@ class FlightSearchRequest(BaseModel):
     date_from: date
     date_to: date
     exclude_visited: bool = False
-    mode: str = "explore"  # "explore" (fast HTTP), "scraper" (Playwright), or "api" (SerpAPI)
-    trip_type: str = "oneway"  # "oneway" or "roundtrip"
+    trip_type: str = "roundtrip"  # "oneway" or "roundtrip"
     max_stops: Optional[int] = None  # None = any, 0 = direct only, 1 = max 1 stop, etc.
-    transport_modes: List[str] = []  # empty = all, e.g. ["flight", "bus", "train"]
 
 
 class FlightResult(BaseModel):
@@ -175,5 +188,5 @@ class FlightResult(BaseModel):
     outbound_stops: int = 0
     return_stops: int = 0
     duration: str = ""
-    transport_type: str = "flight"  # "flight", "train", "bus"
-    direction: str = "outbound"  # "outbound" or "return"
+    transport_type: str = "flight"
+    direction: str = "outbound"
