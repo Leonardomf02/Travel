@@ -1,22 +1,27 @@
-import { Outlet, NavLink, useNavigate, Link } from 'react-router-dom';
+import { Outlet, NavLink, useNavigate, useLocation, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { api } from '../api';
 import {
   Plane,
   MapPin,
   Calendar,
   LayoutDashboard,
+  Globe2,
+  BellRing,
   LogOut,
   Menu,
   X,
   Sun,
   Moon,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 
 const navItems = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
+  { to: '/countries', label: 'Países', icon: Globe2 },
   { to: '/flights', label: 'Voos', icon: Plane },
+  { to: '/deals', label: 'Deals', icon: BellRing },
   { to: '/visited', label: 'Visitados', icon: MapPin },
   { to: '/trips', label: 'Viagens', icon: Calendar },
 ];
@@ -25,7 +30,13 @@ export default function Layout() {
   const { user, logout } = useAuth();
   const { dark, toggle } = useTheme();
   const navigate = useNavigate();
+  const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [unseen, setUnseen] = useState(0);
+
+  useEffect(() => {
+    api.get('/deals').then((f) => setUnseen(f.unseen || 0)).catch(() => {});
+  }, [location.pathname]);
 
   const handleLogout = () => {
     logout();
@@ -66,6 +77,11 @@ export default function Layout() {
             >
               <item.icon className="w-5 h-5" />
               {item.label}
+              {item.to === '/deals' && unseen > 0 && (
+                <span className="ml-auto min-w-[20px] h-5 px-1.5 flex items-center justify-center rounded-full bg-brand-600 text-white text-[11px] font-semibold">
+                  {unseen}
+                </span>
+              )}
             </NavLink>
           ))}
         </nav>

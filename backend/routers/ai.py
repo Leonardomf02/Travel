@@ -638,6 +638,122 @@ def _validate_suggestions(data: dict) -> bool:
     return True
 
 
+class CountryRequest(BaseModel):
+    country: str
+
+
+def _serialize_guide(g: models.CountryGuide) -> dict:
+    try:
+        data = json.loads(g.data_json)
+    except (json.JSONDecodeError, TypeError):
+        data = {}
+    return {
+        "id": g.id,
+        "country": g.country,
+        "created_at": g.created_at.isoformat() if g.created_at else None,
+        "data": data,
+    }
+
+
+@router.get("/country/guides")
+def list_country_guides(
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    guides = (
+        db.query(models.CountryGuide)
+        .filter(models.CountryGuide.user_id == current_user.id)
+        .order_by(models.CountryGuide.created_at.desc())
+        .all()
+    )
+    return [_serialize_guide(g) for g in guides]
+
+
+@router.delete("/country/guides/{guide_id}")
+def delete_country_guide(
+    guide_id: int,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    guide = (
+        db.query(models.CountryGuide)
+        .filter(
+            models.CountryGuide.id == guide_id,
+            models.CountryGuide.user_id == current_user.id,
+        )
+        .first()
+    )
+    if not guide:
+        raise HTTPException(status_code=404, detail="Guia não encontrado")
+    db.delete(guide)
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/country")
+async def explore_country(
+    req: CountryRequest,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Guia de exploração de um país gerado por IA: dias recomendados,
+    cidades com nota 0-10, spots, factos curiosos e info prática."""
+    country = (req.country or "").strip()
+    if not country:
+        raise HTTPException(status_code=400, detail="País em falta")
+
+    prompt = (
+        "És um especialista em viagens. Dá-me um guia de exploração para o país: "
+        + country
+        + ".\n\n"
+        "Responde APENAS com JSON válido (sem texto antes ou depois, sem ```), "
+        "com esta estrutura exacta:\n"
+        "{\n"
+        '  "country": "<nome do país em português>",\n'
+        '  "summary": "<2-3 frases a resumir o país como destino>",\n'
+        '  "recommended_days": { "min": <int>, "ideal": <int>, "max": <int> },\n'
+        '  "best_time": "<melhor altura do ano para visitar>",\n'
+        '  "currency": "<moeda usada>",\n'
+        '  "language": "<língua(s) principal(is)>",\n'
+        '  "budget_tip": "<1 frase sobre o custo/orçamento típico>",\n'
+        '  "cities": [\n'
+        "    {\n"
+        '      "name": "<cidade ou zona>",\n'
+        '      "rating": <número de 0 a 10 com 1 casa decimal>,\n'
+        '      "suggested_days": <int>,\n'
+        '      "why": "<1 frase: porque vale a pena>",\n'
+        '      "spots": [ { "name": "<spot a visitar>", "image_query": "<nome real do local em INGLÊS para procurar fotos, ex: \'Kotor Old Town\', \'Mogren Beach Budva\'>", "description": "<1 frase>", "rating": <número de 0 a 10 com 1 casa decimal>, "category": "<museu|miradouro|praia|monumento|natureza|igreja|mercado|bairro|outro>" } ]\n'
+        "    }\n"
+        "  ],\n"
+        '  "fun_facts": [ "<facto curioso e específico>" ]\n'
+        "}\n\n"
+        "Regras:\n"
+        "- Texto todo em português de Portugal.\n"
+        "- Inclui entre 4 e 8 cidades/zonas que valem mesmo a pena, ordenadas da maior nota para a menor.\n"
+        "- 3 a 6 spots por cidade, cada um com a sua própria nota (0-10), categoria e image_query em inglês.\n"
+        "- O image_query deve ser o nome real e específico do local em inglês (o nome pelo qual é conhecido internacionalmente), para encontrar fotografias reais.\n"
+        "- 5 a 7 fun_facts interessantes e específicos do país.\n"
+        "- A nota (0-10) reflecte quanto vale a pena visitar; sê honesto e usa a escala toda.\n"
+        "- Usa apenas sítios reais; não inventes cidades nem spots.\n"
+    )
+
+    raw = await _call_ai(prompt)
+    data = _repair_truncated_json(_extract_token_text(raw))
+    if not isinstance(data, dict):
+        raise HTTPException(status_code=502, detail="A IA devolveu uma resposta inválida")
+
+    guide = models.CountryGuide(
+        user_id=current_user.id,
+        country=data.get("country") or country,
+        data_json=json.dumps(data, ensure_ascii=False),
+    )
+    db.add(guide)
+    db.commit()
+    db.refresh(guide)
+
+    return _serialize_guide(guide)
+
+
 @router.post("/suggestions")
 async def get_ai_suggestions(
     req: SuggestionsRequest,

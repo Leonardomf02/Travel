@@ -1,7 +1,11 @@
+import os
+
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, declarative_base
 
-SQLALCHEMY_DATABASE_URL = "sqlite:///./travel.db"
+# Em produção (Docker), aponta para um volume persistente:
+#   DATABASE_URL=sqlite:////app/data/travel.db
+SQLALCHEMY_DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./travel.db")
 
 engine = create_engine(
     SQLALCHEMY_DATABASE_URL,

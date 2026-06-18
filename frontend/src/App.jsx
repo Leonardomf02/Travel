@@ -6,6 +6,8 @@ import Login from './pages/Login';
 import Register from './pages/Register';
 import Dashboard from './pages/Dashboard';
 import FlightExplorer from './pages/FlightExplorer';
+import Deals from './pages/Deals';
+import Countries from './pages/Countries';
 import VisitedPlaces from './pages/VisitedPlaces';
 import TripPlanner from './pages/TripPlanner';
 import TripDetail from './pages/TripDetail';
@@ -35,7 +37,9 @@ export default function App() {
         }
       >
         <Route index element={<Dashboard />} />
+        <Route path="countries" element={<Countries />} />
         <Route path="flights" element={<FlightExplorer />} />
+        <Route path="deals" element={<Deals />} />
         <Route path="visited" element={<VisitedPlaces />} />
         <Route path="trips" element={<TripPlanner />} />
         <Route path="trips/:id" element={<TripDetail />} />

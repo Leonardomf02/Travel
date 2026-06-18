@@ -1,4 +1,6 @@
-const API_URL = '/api';
+// Em dev usa o proxy do Vite (/api). Em produção (Cloudflare Pages) aponta
+// para o backend via VITE_API_URL, ex: https://travel-api.duckdns.org
+const API_URL = (import.meta.env.VITE_API_URL ?? '') + '/api';
 
 class ApiClient {
   constructor() {

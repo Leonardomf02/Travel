@@ -1,23 +1,26 @@
+import asyncio
 import logging
-from datetime import date, timedelta
+import time
 from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException
+import httpx
+from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from database import get_db
 from auth import get_current_user
 import models
 import schemas
-from amadeus_flights import search_flights, set_airport_map, has_credentials
+import ryanair
+import trip_finder
+import wizz
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/flights", tags=["flights"])
 
-# --- Airport Database (reference data for UI dropdowns) ---
-
-AIRPORTS = [
+# Lista mínima usada só como fallback se as APIs Ryanair/Wizz falharem.
+_FALLBACK_AIRPORTS = [
     # Poland
     {"code": "WAW", "city": "Warsaw", "country": "Poland"},
     {"code": "WMI", "city": "Warsaw Modlin", "country": "Poland"},
@@ -87,19 +90,62 @@ AIRPORTS = [
     {"code": "RAK", "city": "Marrakech", "country": "Morocco"},
 ]
 
-set_airport_map(AIRPORTS)
+_airports_cache: dict = {"data": None, "expires_at": 0}
+_AIRPORT_COUNTRY: dict[str, str] = {}
+
+
+async def _all_airports() -> list[dict]:
+    """Aeroportos reais Ryanair + Wizz: [{code, city, country}], cache 24h.
+
+    Ryanair primeiro (nomes mais descritivos, ex. 'Brussels Charleroi'); a Wizz
+    preenche o que falta. Cai na lista estática só se ambas as fontes falharem.
+    """
+    if _airports_cache["data"] and _airports_cache["expires_at"] > time.time():
+        return _airports_cache["data"]
+
+    try:
+        async with httpx.AsyncClient() as client:
+            ry = await ryanair.active_airports(client)
+    except Exception as e:
+        logger.warning(f"airports Ryanair: {e}")
+        ry = []
+    wz = []
+    if wizz.enabled():
+        try:
+            wz = await asyncio.to_thread(wizz.airports)
+        except Exception as e:
+            logger.warning(f"airports Wizz: {e}")
+
+    merged: dict[str, dict] = {}
+    for a in ry + wz:
+        merged.setdefault(a["code"], a)
+    data = sorted(merged.values(), key=lambda a: (a["country"], a["city"]))
+    if not data:
+        data = _FALLBACK_AIRPORTS
+
+    _airports_cache.update(data=data, expires_at=time.time() + 24 * 3600)
+    _AIRPORT_COUNTRY.clear()
+    _AIRPORT_COUNTRY.update({a["code"]: a["country"] for a in data})
+    return data
 
 
 # --- Endpoints ---
 
 @router.get("/airports")
-def get_airports():
-    return AIRPORTS
+async def get_airports():
+    return await _all_airports()
 
 
-@router.get("/has-api-key")
-def has_api_key():
-    return {"has_key": has_credentials()}
+@router.get("/countries")
+async def get_countries():
+    """Países de destino servidos por Ryanair/Wizz, para o seletor do UI."""
+    airports = await _all_airports()
+    return sorted({a["country"] for a in airports if a["country"]})
+
+
+@router.get("/sources")
+def get_sources():
+    return {"ryanair": True, "wizz": wizz.enabled()}
 
 
 @router.post("/search", response_model=List[schemas.FlightResult])
@@ -110,90 +156,40 @@ async def search(
 ):
     if not params.origins:
         return []
-    if not has_credentials():
-        raise HTTPException(
-            status_code=400,
-            detail="AMADEUS_API_KEY/SECRET não configurados. Cria conta grátis em developers.amadeus.com e adiciona ao .env.",
-        )
 
-    # Exclude visited destinations
-    visited_cities: set = set()
-    if params.exclude_visited:
+    # Exclusão de visitados: por cidade, por país, ambos, ou nada.
+    mode = params.visited_filter or ("country" if params.exclude_visited else "off")
+    visited_countries: set[str] = set()
+    visited_cities: set[str] = set()
+    if mode in ("city", "country", "both"):
         visited = (
             db.query(models.VisitedPlace)
             .filter(models.VisitedPlace.user_id == current_user.id)
             .all()
         )
-        visited_cities = {(v.city.lower(), v.country.lower()) for v in visited}
+        if mode in ("country", "both"):
+            visited_countries = {v.country.lower() for v in visited if v.country}
+        if mode in ("city", "both"):
+            visited_cities = {v.city.lower() for v in visited if v.city}
 
-    # Build search dates within window
-    search_dates: list[str] = []
-    current = params.date_from
-    while current <= params.date_to:
-        if not params.departure_days or current.weekday() in params.departure_days:
-            search_dates.append(current.isoformat())
-        current += timedelta(days=1)
+    # Destinos por aeroporto convertidos em países (modo aeroporto do UI)
+    country_names = list(params.destination_countries)
+    if params.destinations and not _AIRPORT_COUNTRY:
+        await _all_airports()
+    for code in params.destinations:
+        c = _AIRPORT_COUNTRY.get(code.upper())
+        if c and c not in country_names:
+            country_names.append(c)
 
-    # Limit to avoid burning quota
-    max_dates = 6
-    if len(search_dates) > max_dates:
-        step = len(search_dates) / max_dates
-        search_dates = [search_dates[int(i * step)] for i in range(max_dates)]
-
-    origins = [o.upper() for o in params.origins]
-    destinations = [d.upper() for d in params.destinations] if params.destinations else []
-    if not destinations:
-        # Sensible Europe-wide defaults so the UI works without picking
-        defaults = ["BCN", "FCO", "CDG", "BER", "AMS", "ATH", "LIS", "MAD", "MXP"]
-        destinations = [d for d in defaults if d not in origins][:4]
-
-    is_roundtrip = params.trip_type == "roundtrip"
-    nights_mid = max(1, (params.min_nights + params.max_nights) // 2)
-
-    # Query Amadeus per origin/destination/date
-    all_results: list[dict] = []
-    for origin in origins:
-        for dest in destinations:
-            if origin == dest:
-                continue
-            for d in search_dates:
-                ret_date = ""
-                if is_roundtrip:
-                    out_date = date.fromisoformat(d)
-                    ret_date = (out_date + timedelta(days=nights_mid)).isoformat()
-                try:
-                    flights = await search_flights(
-                        origin=origin,
-                        destination=dest,
-                        departure_date=d,
-                        return_date=ret_date,
-                        adults=1,
-                        max_results=8,
-                        non_stop=(params.max_stops == 0),
-                    )
-                    all_results.extend(flights)
-                except Exception as e:
-                    logger.error(f"Amadeus {origin}->{dest} {d}: {e}")
-
-    # Filter visited
-    if visited_cities:
-        all_results = [
-            r for r in all_results
-            if (r.get("destination_city", "").lower(), r.get("destination_country", "").lower())
-            not in visited_cities
-        ]
-
-    # Filter by stops
-    if params.max_stops is not None:
-        all_results = [r for r in all_results if r.get("outbound_stops", 0) <= params.max_stops]
-
-    # Dedup + sort by price
-    seen = set()
-    unique: list[schemas.FlightResult] = []
-    for r in sorted(all_results, key=lambda x: x["price"]):
-        key = f"{r['origin_code']}|{r['destination_code']}|{r['outbound_date']}|{r['outbound_airline']}|{r['price']:.0f}"
-        if key not in seen:
-            seen.add(key)
-            unique.append(schemas.FlightResult(**r))
-
-    return unique[:100]
+    results = await trip_finder.search(
+        origins=params.origins,
+        country_names=country_names,
+        date_from=params.date_from,
+        date_to=params.date_to,
+        min_nights=params.min_nights,
+        max_nights=params.max_nights,
+        visited_countries=visited_countries,
+        visited_cities=visited_cities,
+        trip_type=params.trip_type,
+    )
+    return [schemas.FlightResult(**r) for r in results]

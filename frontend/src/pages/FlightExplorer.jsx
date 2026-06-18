@@ -1,24 +1,23 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { api } from '../api';
+import CountryPicker from '../components/CountryPicker';
+import AirportPicker, { useClickOutside } from '../components/AirportPicker';
+import MonthPicker from '../components/MonthPicker';
+import FlightLeg from '../components/FlightLeg';
 import {
   Plane,
   Search,
-  ArrowRight,
-  ArrowLeftRight,
   X,
   Loader2,
   ExternalLink,
   AlertCircle,
   ChevronDown,
   Calendar,
-  Clock,
   SlidersHorizontal,
+  Globe,
+  Building2,
+  MapPin,
 } from 'lucide-react';
-
-const MONTHS_PT = [
-  'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
-  'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro',
-];
 
 const DAYS_PT = [
   { value: 0, label: 'Seg' },
@@ -30,218 +29,20 @@ const DAYS_PT = [
   { value: 6, label: 'Dom' },
 ];
 
-function useClickOutside(ref, handler) {
-  useEffect(() => {
-    const listener = (e) => {
-      if (!ref.current || ref.current.contains(e.target)) return;
-      handler();
-    };
-    document.addEventListener('mousedown', listener);
-    return () => document.removeEventListener('mousedown', listener);
-  }, [ref, handler]);
-}
-
-function AirportPicker({ airports, selected, onChange, placeholder, color = 'brand' }) {
-  const [open, setOpen] = useState(false);
-  const [search, setSearch] = useState('');
-  const ref = useRef(null);
-  useClickOutside(ref, () => setOpen(false));
-
-  const countries = useMemo(() => {
-    const map = {};
-    airports.forEach((a) => {
-      if (!map[a.country]) map[a.country] = [];
-      map[a.country].push(a);
-    });
-    return map;
-  }, [airports]);
-
-  const filtered = useMemo(() => {
-    if (!search) return countries;
-    const q = search.toLowerCase();
-    const result = {};
-    Object.entries(countries).forEach(([country, aps]) => {
-      const matches = aps.filter(
-        (a) =>
-          a.city.toLowerCase().includes(q) ||
-          a.code.toLowerCase().includes(q) ||
-          country.toLowerCase().includes(q)
-      );
-      if (matches.length) result[country] = matches;
-    });
-    return result;
-  }, [countries, search]);
-
-  const toggle = (code) => {
-    onChange(
-      selected.includes(code) ? selected.filter((c) => c !== code) : [...selected, code]
-    );
-  };
-
-  const toggleCountry = (country) => {
-    const codes = countries[country]?.map((a) => a.code) || [];
-    const allIn = codes.every((c) => selected.includes(c));
-    onChange(
-      allIn
-        ? selected.filter((c) => !codes.includes(c))
-        : [...new Set([...selected, ...codes])]
-    );
-  };
-
-  const getLabel = (code) => {
-    const a = airports.find((ap) => ap.code === code);
-    return a ? a.city : code;
-  };
-
-  const colorMap = {
-    brand: {
-      tag: 'bg-brand-50 text-brand-700 dark:bg-brand-900/30 dark:text-brand-400',
-      active: 'bg-brand-50 dark:bg-brand-900/20 text-brand-700 dark:text-brand-400',
-      check: 'text-brand-600',
-    },
-    emerald: {
-      tag: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400',
-      active: 'bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-400',
-      check: 'text-emerald-600',
-    },
-  };
-  const c = colorMap[color] || colorMap.brand;
-
-  return (
-    <div className="relative" ref={ref}>
-      <div
-        className="input cursor-pointer min-h-[44px] flex flex-wrap gap-1.5 items-center pr-8"
-        onClick={() => setOpen(!open)}
-      >
-        {selected.length === 0 && (
-          <span className="text-slate-400 text-sm">{placeholder}</span>
-        )}
-        {selected.map((code) => (
-          <span
-            key={code}
-            className={`inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1 rounded-lg ${c.tag}`}
-          >
-            {getLabel(code)}
-            <span className="text-[10px] opacity-60">{code}</span>
-            <X
-              className="w-3 h-3 opacity-50 hover:opacity-100 cursor-pointer"
-              onClick={(e) => { e.stopPropagation(); toggle(code); }}
-            />
-          </span>
-        ))}
-        <ChevronDown className={`w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 transition-transform ${open ? 'rotate-180' : ''}`} />
-      </div>
-
-      {open && (
-        <div className="absolute z-40 top-full mt-1.5 w-full bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 shadow-xl max-h-72 overflow-hidden flex flex-col">
-          <div className="p-2.5 border-b border-slate-100 dark:border-slate-700">
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Procurar cidade ou país..."
-              className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-700 border-0 rounded-lg text-sm focus:ring-2 focus:ring-brand-200 dark:focus:ring-brand-800 placeholder:text-slate-400 dark:text-slate-200"
-              autoFocus
-              onClick={(e) => e.stopPropagation()}
-            />
-          </div>
-          <div className="overflow-y-auto flex-1">
-            {Object.entries(filtered).map(([country, aps]) => (
-              <div key={country}>
-                <button
-                  className="w-full text-left px-3 py-1.5 text-[11px] font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wider hover:bg-slate-50 dark:hover:bg-slate-700/50 flex items-center justify-between"
-                  onClick={() => toggleCountry(country)}
-                >
-                  {country}
-                  <span className="text-[10px] font-normal normal-case tracking-normal">todos</span>
-                </button>
-                {aps.map((a) => (
-                  <button
-                    key={a.code}
-                    className={`w-full text-left px-4 py-2 text-sm flex items-center justify-between transition-colors ${
-                      selected.includes(a.code) ? c.active : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700/50'
-                    }`}
-                    onClick={() => toggle(a.code)}
-                  >
-                    <span>
-                      {a.city} <span className="text-slate-400 text-xs">{a.code}</span>
-                    </span>
-                    {selected.includes(a.code) && <span className={`text-xs ${c.check}`}>✓</span>}
-                  </button>
-                ))}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function MonthPicker({ selectedMonths, onChange }) {
-  const now = new Date();
-  const currentMonth = now.getMonth();
-  const currentYear = now.getFullYear();
-
-  const months = useMemo(() => {
-    const arr = [];
-    for (let i = 0; i < 12; i++) {
-      const m = (currentMonth + i) % 12;
-      const y = currentYear + Math.floor((currentMonth + i) / 12);
-      arr.push({ month: m, year: y, key: `${y}-${String(m + 1).padStart(2, '0')}` });
-    }
-    return arr;
-  }, [currentMonth, currentYear]);
-
-  const toggle = (key) => {
-    onChange(
-      selectedMonths.includes(key)
-        ? selectedMonths.filter((k) => k !== key)
-        : [...selectedMonths, key]
-    );
-  };
-
-  return (
-    <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2">
-      {months.map(({ month, year, key }) => {
-        const active = selectedMonths.includes(key);
-        const isCurrentMonth = month === currentMonth && year === currentYear;
-        return (
-          <button
-            key={key}
-            onClick={() => toggle(key)}
-            className={`relative px-3 py-2.5 rounded-xl text-sm font-medium transition-all ${
-              active
-                ? 'bg-brand-600 text-white shadow-sm'
-                : 'bg-slate-50 dark:bg-slate-700/50 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700'
-            }`}
-          >
-            <div>{MONTHS_PT[month].slice(0, 3)}</div>
-            <div className={`text-[10px] ${active ? 'text-brand-200' : 'text-slate-400 dark:text-slate-500'}`}>
-              {year}
-            </div>
-            {isCurrentMonth && (
-              <span className={`absolute top-1 right-1.5 w-1.5 h-1.5 rounded-full ${active ? 'bg-white' : 'bg-brand-500'}`} />
-            )}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
 export default function FlightExplorer() {
   const [airports, setAirports] = useState([]);
+  const [countries, setCountries] = useState([]);
   const [results, setResults] = useState([]);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
   const [error, setError] = useState('');
   const [sortBy, setSortBy] = useState('price');
-  const [hasApiKey, setHasApiKey] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
 
   const [tripType, setTripType] = useState('roundtrip');
   const [origins, setOrigins] = useState([]);
+  const [destMode, setDestMode] = useState('country');
+  const [destCountries, setDestCountries] = useState([]);
   const [destinations, setDestinations] = useState([]);
   const [dateMode, setDateMode] = useState('months');
   const [selectedMonths, setSelectedMonths] = useState([]);
@@ -251,11 +52,10 @@ export default function FlightExplorer() {
   const [minNights, setMinNights] = useState(2);
   const [maxNights, setMaxNights] = useState(5);
   const [excludeVisited, setExcludeVisited] = useState(true);
-  const [maxStops, setMaxStops] = useState(null);
 
   useEffect(() => {
     api.get('/flights/airports').then(setAirports).catch(() => {});
-    api.get('/flights/has-api-key').then((d) => setHasApiKey(d.has_key)).catch(() => {});
+    api.get('/flights/countries').then(setCountries).catch(() => {});
 
     const now = new Date();
     const m1 = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
@@ -299,7 +99,8 @@ export default function FlightExplorer() {
     try {
       const data = await api.post('/flights/search', {
         origins,
-        destinations,
+        destinations: destMode === 'airport' ? destinations : [],
+        destination_countries: destMode === 'country' ? destCountries : [],
         departure_days: departureDays,
         min_nights: minNights,
         max_nights: maxNights,
@@ -307,7 +108,6 @@ export default function FlightExplorer() {
         date_to: dateRange.to,
         exclude_visited: excludeVisited,
         trip_type: tripType,
-        max_stops: maxStops,
       });
       setResults(data);
     } catch (err) {
@@ -339,7 +139,7 @@ export default function FlightExplorer() {
           Procurar Voos
         </h1>
         <p className="text-slate-500 dark:text-slate-400 mt-1">
-          Voos reais via Amadeus, aos melhores preços.
+          Voos reais Ryanair + Wizz Air, ida e volta ao melhor preço (mesmo de companhias diferentes).
         </p>
       </div>
 
@@ -370,13 +170,7 @@ export default function FlightExplorer() {
           </div>
         </div>
 
-        {!hasApiKey && (
-          <div className="text-xs text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 px-3 py-2 rounded-lg">
-            Chaves Amadeus não configuradas. Cria conta grátis em <a href="https://developers.amadeus.com" target="_blank" rel="noopener noreferrer" className="underline font-medium">developers.amadeus.com</a> (2000 pesquisas/mês grátis) e adiciona <code className="font-mono">AMADEUS_API_KEY</code> e <code className="font-mono">AMADEUS_API_SECRET</code> ao <code className="font-mono">.env</code>.
-          </div>
-        )}
-
-        {/* Airports */}
+        {/* Origem + Destino */}
         <div className="grid sm:grid-cols-2 gap-4">
           <div>
             <label className="label">Origem</label>
@@ -389,16 +183,49 @@ export default function FlightExplorer() {
             />
           </div>
           <div>
-            <label className="label">
-              Destino <span className="font-normal text-slate-400 text-xs">(vazio = sugestões Europa)</span>
-            </label>
-            <AirportPicker
-              airports={airports}
-              selected={destinations}
-              onChange={setDestinations}
-              placeholder="Para onde queres ir?"
-              color="emerald"
-            />
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="label mb-0">
+                Destino <span className="font-normal text-slate-400 text-xs">(vazio = qualquer lado)</span>
+              </label>
+              <div className="inline-flex bg-slate-100 dark:bg-slate-700 rounded-lg p-0.5">
+                <button
+                  onClick={() => setDestMode('country')}
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1 transition-all ${
+                    destMode === 'country'
+                      ? 'bg-white dark:bg-slate-600 text-slate-900 dark:text-white shadow-sm'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-700'
+                  }`}
+                >
+                  <Globe className="w-3 h-3" /> País
+                </button>
+                <button
+                  onClick={() => setDestMode('airport')}
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1 transition-all ${
+                    destMode === 'airport'
+                      ? 'bg-white dark:bg-slate-600 text-slate-900 dark:text-white shadow-sm'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-700'
+                  }`}
+                >
+                  <Building2 className="w-3 h-3" /> Aeroporto
+                </button>
+              </div>
+            </div>
+            {destMode === 'country' ? (
+              <CountryPicker
+                countries={countries}
+                selected={destCountries}
+                onChange={setDestCountries}
+                placeholder="Qualquer país (ou escolhe um)"
+              />
+            ) : (
+              <AirportPicker
+                airports={airports}
+                selected={destinations}
+                onChange={setDestinations}
+                placeholder="Para onde queres ir?"
+                color="emerald"
+              />
+            )}
           </div>
         </div>
 
@@ -407,7 +234,7 @@ export default function FlightExplorer() {
           <div className="flex items-center justify-between mb-2">
             <label className="label mb-0 flex items-center gap-1.5">
               <Calendar className="w-3.5 h-3.5" />
-              Quando queres viajar?
+              {tripType === 'oneway' ? 'Quando queres partir?' : 'Quando queres viajar?'}
             </label>
             <div className="inline-flex bg-slate-100 dark:bg-slate-700 rounded-lg p-0.5">
               <button
@@ -487,32 +314,6 @@ export default function FlightExplorer() {
         )}
 
         <div>
-          <label className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5 block">
-            Escalas
-          </label>
-          <div className="flex flex-wrap gap-1.5">
-            {[
-              { label: 'Todas', value: null },
-              { label: 'Direto', value: 0 },
-              { label: 'Máx. 1 escala', value: 1 },
-              { label: 'Máx. 2 escalas', value: 2 },
-            ].map((opt) => (
-              <button
-                key={String(opt.value)}
-                onClick={() => setMaxStops(opt.value)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                  maxStops === opt.value
-                    ? 'bg-brand-600 text-white'
-                    : 'bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-600'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div>
           <button
             onClick={() => setShowFilters(!showFilters)}
             className="flex items-center gap-1.5 text-sm text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-300 transition-colors"
@@ -552,7 +353,7 @@ export default function FlightExplorer() {
                   onChange={(e) => setExcludeVisited(e.target.checked)}
                   className="rounded border-slate-300 text-brand-600 focus:ring-brand-500 w-4 h-4"
                 />
-                Excluir destinos já visitados
+                Esconder países já visitados
               </label>
             </div>
           )}
@@ -593,7 +394,7 @@ export default function FlightExplorer() {
           {loading ? (
             <div className="flex flex-col items-center justify-center py-20 gap-4">
               <Loader2 className="w-10 h-10 text-brand-600 animate-spin" />
-              <p className="text-sm text-slate-500 dark:text-slate-400">A procurar via Amadeus...</p>
+              <p className="text-sm text-slate-500 dark:text-slate-400">A procurar nas companhias...</p>
             </div>
           ) : error ? (
             <div className="card text-center py-12">
@@ -605,18 +406,8 @@ export default function FlightExplorer() {
               <Plane className="w-10 h-10 text-slate-300 dark:text-slate-600 mx-auto mb-3" />
               <p className="text-slate-500 dark:text-slate-400 font-medium">Sem voos encontrados</p>
               <p className="text-sm text-slate-400 dark:text-slate-500 mt-1">
-                {maxStops !== null
-                  ? `Sem voos ${maxStops === 0 ? 'diretos' : `com máx. ${maxStops} escala${maxStops > 1 ? 's' : ''}`} para esta rota.`
-                  : 'Experimenta outros meses ou aeroportos.'}
+                Experimenta outros meses, mais noites, ou outra origem/país.
               </p>
-              {maxStops !== null && (
-                <button
-                  onClick={() => { setMaxStops(null); setTimeout(handleSearch, 100); }}
-                  className="mt-3 text-sm text-brand-500 hover:text-brand-400 font-medium underline"
-                >
-                  Remover filtro de escalas
-                </button>
-              )}
             </div>
           ) : (
             <div className="space-y-2.5">
@@ -625,101 +416,105 @@ export default function FlightExplorer() {
                   key={idx}
                   className="card !p-4 sm:!p-5 hover:shadow-md hover:border-slate-200 dark:hover:border-slate-600 transition-all group"
                 >
-                  <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 mb-2">
-                        <span className="text-xs font-semibold text-brand-600 dark:text-brand-400 bg-brand-50 dark:bg-brand-900/30 px-2 py-0.5 rounded">
-                          {flight.origin_code}
-                        </span>
-                        {tripType === 'roundtrip' ? (
-                          <ArrowLeftRight className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
-                        ) : (
-                          <ArrowRight className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
-                        )}
-                        <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-900/30 px-2 py-0.5 rounded">
-                          {flight.destination_code}
-                        </span>
-                        <span className="text-sm text-slate-600 dark:text-slate-400 truncate">
-                          {flight.destination_city}
-                        </span>
-                      </div>
-
-                      <div className="flex items-center gap-3 text-sm">
-                        <span className="text-slate-700 dark:text-slate-300 font-medium min-w-[90px]">
-                          {new Date(flight.outbound_date).toLocaleDateString('pt-PT', {
-                            weekday: 'short',
-                            day: 'numeric',
-                            month: 'short',
-                          })}
-                        </span>
-                        {flight.outbound_departure_time && (
-                          <span className="text-slate-500 dark:text-slate-400 text-xs">
-                            {flight.outbound_departure_time} → {flight.outbound_arrival_time}
-                          </span>
-                        )}
-                        <span className="text-slate-400 dark:text-slate-500 text-xs">
-                          {flight.outbound_airline}
-                        </span>
-                      </div>
-
-                      {tripType === 'roundtrip' && flight.return_date && (
-                        <div className="flex items-center gap-3 text-sm mt-1">
-                          <span className="text-slate-700 dark:text-slate-300 font-medium min-w-[90px]">
-                            {new Date(flight.return_date).toLocaleDateString('pt-PT', {
-                              weekday: 'short',
-                              day: 'numeric',
-                              month: 'short',
-                            })}
-                          </span>
-                          {flight.return_departure_time && (
-                            <span className="text-slate-500 dark:text-slate-400 text-xs">
-                              {flight.return_departure_time} → {flight.return_arrival_time}
-                            </span>
-                          )}
-                          <span className="text-slate-400 dark:text-slate-500 text-xs">
-                            {flight.return_airline}
-                          </span>
-                        </div>
-                      )}
-
-                      <div className="flex items-center gap-2 mt-1.5 flex-wrap">
-                        {flight.duration && (
-                          <span className="flex items-center gap-1 text-xs text-slate-400 dark:text-slate-500">
-                            <Clock className="w-3 h-3" />
-                            {flight.duration}
-                          </span>
-                        )}
-                        {flight.outbound_stops === 0 ? (
-                          <span className="text-xs text-emerald-500 font-medium">Direto</span>
-                        ) : flight.outbound_stops > 0 ? (
-                          <span className="text-xs text-amber-500">
-                            {flight.outbound_stops} escala{flight.outbound_stops > 1 ? 's' : ''}
-                          </span>
-                        ) : null}
-                        {tripType === 'roundtrip' && flight.nights > 0 && (
-                          <span className="text-xs text-slate-400">
-                            {flight.nights} noite{flight.nights > 1 ? 's' : ''}
-                          </span>
-                        )}
+                  {/* Destino em destaque + preço */}
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <h3 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white truncate">
+                        {flight.destination_city}
+                      </h3>
+                      <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 mt-1 flex-wrap">
+                        <MapPin className="w-3 h-3 shrink-0" />
+                        <span>{flight.destination_country}</span>
+                        <span className="text-slate-300 dark:text-slate-600">·</span>
+                        <span className="font-semibold text-emerald-600 dark:text-emerald-400">{flight.destination_code}</span>
+                        <span className="text-slate-300 dark:text-slate-600">·</span>
+                        <span>de {flight.origin_code}</span>
                       </div>
                     </div>
-
-                    <div className="flex sm:flex-col items-center sm:items-end gap-2 sm:gap-1.5 flex-shrink-0">
-                      <span className="text-2xl font-bold text-slate-900 dark:text-white">
+                    <div className="text-right shrink-0">
+                      <div className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white leading-none">
                         €{flight.price.toFixed(0)}
-                      </span>
-                      {flight.booking_url && (
+                      </div>
+                      <div className="text-[11px] text-slate-400 mt-1">
+                        {tripType === 'roundtrip'
+                          ? flight.nights > 0
+                            ? `ida e volta · ${flight.nights} noite${flight.nights > 1 ? 's' : ''}`
+                            : 'ida e volta'
+                          : 'só ida'}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Pernas com dia + horas */}
+                  <div className="space-y-2.5 border-t border-slate-100 dark:border-slate-700/60 mt-3 pt-3">
+                    <FlightLeg
+                      label="Ida"
+                      labelColor="bg-brand-50 text-brand-700 dark:bg-brand-900/30 dark:text-brand-300"
+                      originCode={flight.origin_code}
+                      destCode={flight.destination_code}
+                      date={flight.outbound_date}
+                      depTime={flight.outbound_departure_time}
+                      arrTime={flight.outbound_arrival_time}
+                      airline={flight.outbound_airline}
+                    />
+                    {tripType === 'roundtrip' && flight.return_date && (
+                      <FlightLeg
+                        label="Volta"
+                        labelColor="bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300"
+                        originCode={flight.destination_code}
+                        destCode={flight.origin_code}
+                        date={flight.return_date}
+                        depTime={flight.return_departure_time}
+                        arrTime={flight.return_arrival_time}
+                        airline={flight.return_airline}
+                      />
+                    )}
+                  </div>
+
+                  {/* Rodapé: tags + reservar */}
+                  <div className="flex items-center justify-between gap-2 mt-3 pt-3 border-t border-slate-100 dark:border-slate-700/60">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">Direto</span>
+                      {flight.mixed_airlines && (
+                        <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 px-1.5 py-0.5 rounded">
+                          Companhias diferentes
+                        </span>
+                      )}
+                    </div>
+                    {flight.mixed_airlines ? (
+                      <div className="flex gap-1.5 shrink-0">
+                        <a
+                          href={flight.outbound_booking_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-white text-xs font-medium px-3 py-1.5 rounded-lg transition-colors bg-brand-600 hover:bg-brand-700 whitespace-nowrap"
+                        >
+                          Reservar ida
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                        <a
+                          href={flight.return_booking_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-white text-xs font-medium px-3 py-1.5 rounded-lg transition-colors bg-emerald-600 hover:bg-emerald-700 whitespace-nowrap"
+                        >
+                          Reservar volta
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      </div>
+                    ) : (
+                      flight.booking_url && (
                         <a
                           href={flight.booking_url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 text-white text-xs font-medium px-4 py-2 rounded-lg transition-colors bg-brand-600 hover:bg-brand-700"
+                          className="inline-flex items-center gap-1.5 text-white text-xs font-medium px-4 py-2 rounded-lg transition-colors bg-brand-600 hover:bg-brand-700 shrink-0"
                         >
                           Reservar
                           <ExternalLink className="w-3 h-3" />
                         </a>
-                      )}
-                    </div>
+                      )
+                    )}
                   </div>
                 </div>
               ))}

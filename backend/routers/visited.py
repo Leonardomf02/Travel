@@ -1,3 +1,5 @@
+from datetime import date
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from typing import List
@@ -10,17 +12,101 @@ import schemas
 router = APIRouter(prefix="/api/visited", tags=["visited"])
 
 
+def sync_visited_from_trips(user_id: int, db: Session) -> None:
+    """Materializa um lugar visitado para cada viagem já concluída (data de fim
+    no passado) que ainda não tenha um registo associado. Idempotente."""
+    today = date.today()
+    finished_trips = (
+        db.query(models.Trip)
+        .filter(
+            models.Trip.user_id == user_id,
+            models.Trip.end_date < today,
+        )
+        .all()
+    )
+
+    existing_trip_ids = {
+        row[0]
+        for row in db.query(models.VisitedPlace.trip_id)
+        .filter(
+            models.VisitedPlace.user_id == user_id,
+            models.VisitedPlace.trip_id.isnot(None),
+        )
+        .all()
+    }
+
+    created = False
+    for trip in finished_trips:
+        if trip.id in existing_trip_ids:
+            continue
+        place = models.VisitedPlace(
+            user_id=user_id,
+            trip_id=trip.id,
+            city=trip.destination,
+            country=trip.country,
+            visit_date=trip.end_date,
+            notes=trip.notes,
+            # rating_overall da viagem é 1–5; aqui a escala é 0–10
+            rating=trip.rating_overall * 2 if trip.rating_overall else None,
+        )
+        db.add(place)
+        created = True
+
+    if created:
+        db.commit()
+
+
 @router.get("", response_model=List[schemas.VisitedPlaceResponse])
 def get_visited_places(
     current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    sync_visited_from_trips(current_user.id, db)
     return (
         db.query(models.VisitedPlace)
         .filter(models.VisitedPlace.user_id == current_user.id)
         .order_by(models.VisitedPlace.visit_date.desc())
         .all()
     )
+
+
+@router.get("/countries", response_model=List[schemas.VisitedCountryResponse])
+def get_visited_countries(
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return (
+        db.query(models.VisitedCountry)
+        .filter(models.VisitedCountry.user_id == current_user.id)
+        .all()
+    )
+
+
+@router.put("/countries/{country}", response_model=schemas.VisitedCountryResponse)
+def upsert_visited_country(
+    country: str,
+    data: schemas.VisitedCountryUpsert,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Nota geral + notas de um país. Cria o registo se ainda não existir."""
+    record = (
+        db.query(models.VisitedCountry)
+        .filter(
+            models.VisitedCountry.user_id == current_user.id,
+            models.VisitedCountry.country == country,
+        )
+        .first()
+    )
+    if not record:
+        record = models.VisitedCountry(user_id=current_user.id, country=country)
+        db.add(record)
+
+    record.rating = data.rating
+    record.notes = data.notes
+    db.commit()
+    db.refresh(record)
+    return record
 
 
 @router.post("", response_model=schemas.VisitedPlaceResponse, status_code=201)
@@ -79,7 +165,25 @@ def delete_visited_place(
     if not place:
         raise HTTPException(status_code=404, detail="Place not found")
 
+    country = place.country
     db.delete(place)
+    db.flush()
+
+    # Se foi a última cidade deste país, remove também a nota do país.
+    remaining = (
+        db.query(models.VisitedPlace)
+        .filter(
+            models.VisitedPlace.user_id == current_user.id,
+            models.VisitedPlace.country == country,
+        )
+        .count()
+    )
+    if remaining == 0:
+        db.query(models.VisitedCountry).filter(
+            models.VisitedCountry.user_id == current_user.id,
+            models.VisitedCountry.country == country,
+        ).delete()
+
     db.commit()
     return {"ok": True}
 

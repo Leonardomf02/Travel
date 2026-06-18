@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react';
 import { api } from '../api';
 import { useAuth } from '../context/AuthContext';
-import { User as UserIcon, GraduationCap, Wallet, Loader2, Check } from 'lucide-react';
+import AirportPicker from '../components/AirportPicker';
+import { User as UserIcon, GraduationCap, Wallet, Loader2, Check, BellRing, Plane, Mail } from 'lucide-react';
 
 const BUDGETS = [
   { value: 'low', label: 'Baixo', desc: 'Hostels, street food, transportes públicos', emoji: '💸' },
@@ -19,6 +20,11 @@ export default function Profile() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
 
+  const [airports, setAirports] = useState([]);
+  const [deal, setDeal] = useState(null);
+  const [dealSaving, setDealSaving] = useState(false);
+  const [dealSaved, setDealSaved] = useState(false);
+
   useEffect(() => {
     if (user) {
       setForm({
@@ -28,6 +34,11 @@ export default function Profile() {
       });
     }
   }, [user]);
+
+  useEffect(() => {
+    api.get('/flights/airports').then(setAirports).catch(() => {});
+    api.get('/deals/settings').then(setDeal).catch(() => {});
+  }, []);
 
   const handleSave = async () => {
     setSaving(true);
@@ -45,9 +56,22 @@ export default function Profile() {
     }
   };
 
+  const handleDealSave = async () => {
+    setDealSaving(true);
+    setDealSaved(false);
+    try {
+      const updated = await api.put('/deals/settings', deal);
+      setDeal(updated);
+      setDealSaved(true);
+      setTimeout(() => setDealSaved(false), 2000);
+    } finally {
+      setDealSaving(false);
+    }
+  };
+
   return (
-    <div className="max-w-2xl mx-auto">
-      <div className="mb-8">
+    <div className="max-w-2xl mx-auto space-y-8">
+      <div>
         <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white flex items-center gap-3">
           <UserIcon className="w-7 h-7 text-brand-600 dark:text-brand-400" />
           Perfil de Viajante
@@ -136,6 +160,142 @@ export default function Profile() {
           </button>
         </div>
       </div>
+
+      {/* Alertas de voos */}
+      <div>
+        <h2 className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
+          <BellRing className="w-6 h-6 text-brand-600 dark:text-brand-400" />
+          Alertas de voos
+        </h2>
+        <p className="text-slate-500 dark:text-slate-400 mt-1 text-sm">
+          A app vigia os preços a partir dos teus aeroportos-base e avisa-te quando aparece um
+          preço muito abaixo do habitual (excluindo países já visitados).
+        </p>
+      </div>
+
+      {deal && (
+        <div className="card space-y-6">
+          {/* Aeroportos-base */}
+          <div>
+            <label className="label flex items-center gap-2">
+              <Plane className="w-4 h-4" />
+              Os meus aeroportos
+              <span className="font-normal text-slate-400 text-xs">(de onde costumas partir)</span>
+            </label>
+            <AirportPicker
+              airports={airports}
+              selected={deal.home_airports}
+              onChange={(v) => setDeal({ ...deal, home_airports: v })}
+              placeholder="Ex: Krakow (KRK), Katowice (KTW)"
+              color="brand"
+            />
+          </div>
+
+          {/* Ligar alertas */}
+          <label className="flex items-center gap-3 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={deal.alert_enabled}
+              onChange={(e) => setDeal({ ...deal, alert_enabled: e.target.checked })}
+              className="w-5 h-5 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
+            />
+            <span className="text-sm font-medium text-slate-700 dark:text-slate-300">
+              Vigiar preços e detetar deals automaticamente
+            </span>
+          </label>
+
+          {/* Email */}
+          <label className="flex items-center gap-3 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={deal.alert_email_enabled}
+              onChange={(e) => setDeal({ ...deal, alert_email_enabled: e.target.checked })}
+              className="w-5 h-5 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
+            />
+            <span className="flex items-center gap-2 text-sm font-medium text-slate-700 dark:text-slate-300">
+              <Mail className="w-4 h-4 text-brand-500" />
+              Enviar-me email com os deals
+            </span>
+          </label>
+
+          {/* Noites + horizonte */}
+          <div className="grid sm:grid-cols-2 gap-4">
+            <div>
+              <label className="label">Noites (ida e volta)</label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  min="1"
+                  max="30"
+                  value={deal.alert_min_nights}
+                  onChange={(e) => setDeal({ ...deal, alert_min_nights: parseInt(e.target.value) || 1 })}
+                  className="input w-20 text-center"
+                />
+                <span className="text-slate-400 text-sm">a</span>
+                <input
+                  type="number"
+                  min="1"
+                  max="30"
+                  value={deal.alert_max_nights}
+                  onChange={(e) => setDeal({ ...deal, alert_max_nights: parseInt(e.target.value) || 1 })}
+                  className="input w-20 text-center"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="label">
+                Horizonte <span className="font-normal text-slate-400 text-xs">(dias à frente a procurar)</span>
+              </label>
+              <input
+                type="number"
+                min="7"
+                max="180"
+                value={deal.alert_horizon_days}
+                onChange={(e) => setDeal({ ...deal, alert_horizon_days: parseInt(e.target.value) || 7 })}
+                className="input max-w-[120px]"
+              />
+            </div>
+          </div>
+
+          {/* Threshold */}
+          <div>
+            <label className="label">
+              Sensibilidade do deal
+              <span className="font-normal text-slate-400 text-xs ml-1">
+                (avisar quando o preço estiver pelo menos {deal.alert_threshold_pct}% abaixo do habitual)
+              </span>
+            </label>
+            <input
+              type="range"
+              min="5"
+              max="90"
+              step="5"
+              value={deal.alert_threshold_pct}
+              onChange={(e) => setDeal({ ...deal, alert_threshold_pct: parseInt(e.target.value) })}
+              className="w-full accent-brand-600"
+            />
+            <div className="flex justify-between text-[11px] text-slate-400 mt-1">
+              <span>Mais alertas (5%)</span>
+              <span className="font-semibold text-brand-600 dark:text-brand-400">−{deal.alert_threshold_pct}%</span>
+              <span>Só pechinchas (90%)</span>
+            </div>
+          </div>
+
+          {/* Save */}
+          <div className="flex items-center justify-end gap-3 pt-2">
+            {dealSaved && (
+              <span className="text-sm text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+                <Check className="w-4 h-4" />
+                Guardado
+              </span>
+            )}
+            <button onClick={handleDealSave} disabled={dealSaving} className="btn-primary">
+              {dealSaving ? <Loader2 className="w-4 h-4 animate-spin inline mr-1" /> : null}
+              Guardar alertas
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
