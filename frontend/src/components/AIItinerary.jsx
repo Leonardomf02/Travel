@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { api } from '../api';
+import { tripCities, tripDays, isFlexible, whenLabel } from '../lib/trips';
 import {
   Sparkles,
   Loader2,
@@ -426,15 +427,40 @@ const TYPE_CONFIG = {
   tip: { icon: Lightbulb, label: 'Dica', color: 'bg-amber-500', bg: 'bg-amber-50 dark:bg-amber-900/20', text: 'text-amber-700 dark:text-amber-400' },
 };
 
-export default function AIItinerary({ trip, profile }) {
+// Gerações a decorrer, por viagem: { ctrl, promise }. Vive fora do componente de
+// propósito — mudar de separador desmonta-o, e a geração demora minutos. Sem
+// isto, voltar ao separador do plano mostrava o formulário vazio (parecia que
+// nada estava a acontecer) e arrancava uma segunda geração da mesma viagem.
+const inflight = new Map();
+
+// Viagens cuja geração automática já arrancou nesta sessão — para o automatismo
+// só disparar uma vez, mesmo que se saia e volte ao separador.
+const autoStarted = new Set();
+
+// Pedido inicial à IA quando a viagem acabou de ser criada: as notas do
+// utilizador se as escreveu, senão um pedido genérico a partir da própria viagem.
+function initialPrompt(trip) {
+  const notes = (trip.notes || '').trim();
+  const places = tripCities(trip).map((c) => c.city).join(', ');
+  const dias = tripDays(trip);
+  const quando = isFlexible(trip) ? ` Ainda não tenho datas: ${whenLabel(trip)}.` : '';
+  if (notes) {
+    return `Quero ver o melhor de ${places} em ${dias} dias.${quando} O que quero mesmo fazer: ${notes}`;
+  }
+  return `Quero ver o melhor de ${places} em ${dias} dias.${quando}`;
+}
+
+export default function AIItinerary({ trip, profile, autoStart = false }) {
   const [itinerary, setItinerary] = useState(null);
   const [prompt, setPrompt] = useState('');
   const [history, setHistory] = useState([]);
   const [showHistory, setShowHistory] = useState(false);
   const [showTips, setShowTips] = useState(true);
   const [tipCategoryFilter, setTipCategoryFilter] = useState('all');
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(() => inflight.has(trip.id));
   const [loadingInitial, setLoadingInitial] = useState(true);
+  // Pedido em fila no servidor por a IA estar em baixo.
+  const [pending, setPending] = useState(null);
   const [error, setError] = useState('');
 
   // Modify
@@ -451,61 +477,112 @@ export default function AIItinerary({ trip, profile }) {
   // Abort controller for in-flight AI requests (cancel button).
   const abortRef = useRef(null);
 
+  // Mudar de separador NÃO cancela a geração — ela demora minutos quando os
+  // agentes online estão em rate limit e cai para o modelo local, e antes disto
+  // bastava clicar em "Resumo" para deitar fora o trabalho todo. Só o botão
+  // Cancelar aborta. (Fechar a página aborta na mesma: o servidor cancela o
+  // pedido quando o cliente desliga.)
   const cancelInflight = useCallback(() => {
+    const job = inflight.get(trip.id);
+    if (job) {
+      job.ctrl.abort();
+      inflight.delete(trip.id);
+    }
     if (abortRef.current) {
       abortRef.current.abort();
       abortRef.current = null;
     }
+  }, [trip.id]);
+
+  // Liga o estado do componente a uma geração desta viagem (nova ou já a correr).
+  const followGeneration = useCallback((job, pedido) => {
+    setLoading(true);
+    setError('');
+    return job.promise.then(
+      (data) => {
+        // A IA estava em baixo: o servidor ficou com o pedido e volta a tentar.
+        if (data?.status === 'pending') {
+          setPending(data);
+          setItinerary(null);
+        } else {
+          setItinerary(data);
+          setHistory([pedido ?? job.prompt]);
+          setPending(null);
+        }
+        setLoading(false);
+      },
+      (err) => {
+        setError(err.name === 'AbortError' ? 'Pedido cancelado.' : err.message || 'Erro ao gerar plano.');
+        setLoading(false);
+      }
+    );
   }, []);
 
-  useEffect(() => () => cancelInflight(), [cancelInflight]);
+  const handleGenerate = useCallback((text) => {
+    const pedido = (text ?? prompt).trim();
+    if (!pedido || inflight.has(trip.id)) return;
+    setPrompt(pedido);
+
+    const ctrl = new AbortController();
+    const promise = api
+      .post('/ai/itinerary', { trip_id: trip.id, prompt: pedido }, { signal: ctrl.signal })
+      .finally(() => inflight.delete(trip.id));
+    const job = { ctrl, promise, prompt: pedido };
+    inflight.set(trip.id, job);
+    return followGeneration(job, pedido);
+  }, [prompt, trip.id, followGeneration]);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
+      let existing = null;
       try {
         const data = await api.get(`/ai/itinerary/${trip.id}`);
         if (cancelled) return;
         if (data.itinerary) {
+          existing = data;
           setItinerary(data.itinerary);
           setPrompt(data.prompt || '');
           setHistory(data.history || []);
         }
+        setPending(data.pending || null);
+        if (data.pending && !data.itinerary) {
+          setPrompt(data.pending.prompt || '');
+          setLoadingInitial(false);
+          return;
+        }
       } catch {}
-      finally {
-        if (!cancelled) setLoadingInitial(false);
+      if (cancelled) return;
+
+      // Já havia uma geração a decorrer (voltámos ao separador): apanha-lhe o
+      // resultado em vez de mostrar o formulário como se nada estivesse a acontecer.
+      const job = inflight.get(trip.id);
+      if (job) {
+        setPrompt(job.prompt);
+        setLoadingInitial(false);
+        followGeneration(job);
+        return;
+      }
+
+      // Sem plano ainda: a caixa já vem preenchida com a viagem e as notas, para
+      // não se ter de reescrever à mão o que já se disse no planeador.
+      if (!existing) setPrompt(initialPrompt(trip));
+      setLoadingInitial(false);
+
+      // Viagem acabada de criar: gera o plano sem o utilizador ter de pedir.
+      if (!existing && autoStart && !autoStarted.has(trip.id)) {
+        autoStarted.add(trip.id);
+        handleGenerate(initialPrompt(trip));
       }
     })();
     return () => { cancelled = true; };
-  }, [trip.id]);
+  }, [trip.id, autoStart]);
 
-  const handleGenerate = async () => {
-    if (!prompt.trim()) return;
-    setLoading(true);
-    setError('');
-    const ctrl = new AbortController();
-    abortRef.current = ctrl;
-    try {
-      const data = await api.post(
-        '/ai/itinerary',
-        { trip_id: trip.id, prompt },
-        { signal: ctrl.signal }
-      );
-      setItinerary(data);
-      setHistory([prompt]);
-    } catch (err) {
-      if (err.name === 'AbortError') {
-        setError('Pedido cancelado.');
-      } else {
-        setError(err.message || 'Erro ao gerar plano.');
-      }
-    } finally {
-      abortRef.current = null;
-      setLoading(false);
-    }
-  };
-
-  const runInstruction = async (instruction) => {
+  // `auto` marca as instruções que a app escreve sozinha (incluir o que falta,
+  // remover/substituir um item). O backend usa-as para falar com a IA mas não
+  // as conta como pedidos do utilizador — senão as próprias palavras da
+  // instrução apareciam depois na lista de sítios em falta.
+  const runInstruction = async (instruction, { auto = false } = {}) => {
     if (!instruction || modifying) return;
     setModifying(true);
     setError('');
@@ -514,11 +591,11 @@ export default function AIItinerary({ trip, profile }) {
     try {
       const data = await api.post(
         '/ai/itinerary/modify',
-        { trip_id: trip.id, instruction },
+        { trip_id: trip.id, instruction, auto },
         { signal: ctrl.signal }
       );
       setItinerary(data);
-      setHistory((h) => [...h, instruction]);
+      if (!auto) setHistory((h) => [...h, instruction]);
     } catch (err) {
       if (err.name === 'AbortError') {
         setError('Pedido cancelado.');
@@ -549,14 +626,16 @@ export default function AIItinerary({ trip, profile }) {
   const removeItem = (day, item) => {
     const label = TYPE_LABEL_PT[item.type] || 'item';
     runInstruction(
-      `No dia ${day.day_number}, remove "${item.name}" (${label}) do plano. Não adiciones substituto, simplesmente tira.`
+      `No dia ${day.day_number}, remove "${item.name}" (${label}) do plano. Não adiciones substituto, simplesmente tira.`,
+      { auto: true }
     );
   };
 
   const replaceItem = (day, item) => {
     const label = TYPE_LABEL_PT[item.type] || 'item';
     runInstruction(
-      `No dia ${day.day_number}, substitui "${item.name}" (${label}) por outra opção diferente do mesmo tipo. Mantém o resto do plano.`
+      `No dia ${day.day_number}, substitui "${item.name}" (${label}) por outra opção diferente do mesmo tipo. Mantém o resto do plano.`,
+      { auto: true }
     );
   };
 
@@ -679,13 +758,15 @@ export default function AIItinerary({ trip, profile }) {
   const addMoreToDay = (day, kind) => {
     const labels = { attraction: 'atrações', food: 'restaurantes/comida', activity: 'atividades' };
     runInstruction(
-      `No dia ${day.day_number}, adiciona pelo menos 4 a 5 novas ${labels[kind] || kind} interessantes e diferentes das que já estão no plano. NÃO removas nada do que já existe. NÃO removas o dia. NÃO toques nos outros dias.`
+      `No dia ${day.day_number}, adiciona pelo menos 4 a 5 novas ${labels[kind] || kind} interessantes e diferentes das que já estão no plano. NÃO removas nada do que já existe. NÃO removas o dia. NÃO toques nos outros dias.`,
+      { auto: true }
     );
   };
 
   const fillEmptyDay = (day) => {
     runInstruction(
-      `O dia ${day.day_number} ficou vazio na geração anterior (resposta truncada). Preenche-o agora com um plano completo de 8 a 12 items (atrações + comida + atividades + transportes), no estilo dos outros dias. NÃO toques em nenhum outro dia. NÃO removas nenhum dia.`
+      `O dia ${day.day_number} ficou vazio na geração anterior (resposta truncada). Preenche-o agora com um plano completo de 8 a 12 items (atrações + comida + atividades + transportes), no estilo dos outros dias. NÃO toques em nenhum outro dia. NÃO removas nenhum dia.`,
+      { auto: true }
     );
   };
 
@@ -736,6 +817,68 @@ export default function AIItinerary({ trip, profile }) {
     );
   }
 
+  // Pedido em fila: a IA estava em baixo e o servidor volta a tentar sozinho.
+  if (!itinerary && pending && !loading) {
+    const desde = pending.last_attempt
+      ? new Date(pending.last_attempt + 'Z').toLocaleString('pt-PT', {
+          day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
+        })
+      : null;
+    return (
+      <div className="card">
+        <div className="flex items-center gap-3 mb-4">
+          <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-amber-500 to-orange-500 flex items-center justify-center">
+            <Clock className="w-6 h-6 text-white" />
+          </div>
+          <div>
+            <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Plano na fila</h3>
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              A IA está em baixo. O pedido ficou guardado e a app volta a tentar de {pending.retry_hours === 1 ? 'hora a hora' : `${pending.retry_hours} em ${pending.retry_hours} horas`} até sair.
+            </p>
+          </div>
+        </div>
+
+        <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/40 mb-4">
+          <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-400 uppercase tracking-wider mb-1">
+            O pedido
+          </p>
+          <p className="text-sm text-slate-700 dark:text-slate-300">{pending.prompt}</p>
+          <p className="text-[11px] text-amber-700/80 dark:text-amber-400/80 mt-2">
+            {pending.attempts} tentativa{pending.attempts !== 1 ? 's' : ''}
+            {desde && ` · última às ${desde}`}
+            {pending.error && ` · ${pending.error}`}
+          </p>
+        </div>
+
+        <p className="text-xs text-slate-400 dark:text-slate-500 mb-3">
+          Não precisas de deixar a página aberta. Quando a IA voltar, o plano aparece aqui.
+        </p>
+
+        <div className="flex gap-2">
+          <button
+            onClick={() => handleGenerate(pending.prompt)}
+            className="flex-1 py-2.5 text-sm font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-xl flex items-center justify-center gap-2"
+          >
+            <RefreshCw className="w-4 h-4" />
+            Tentar agora
+          </button>
+          <button
+            onClick={async () => {
+              try {
+                await api.post(`/ai/itinerary/${trip.id}/cancel-pending`, {});
+                setPending(null);
+                setPrompt(initialPrompt(trip));
+              } catch {}
+            }}
+            className="px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 rounded-xl"
+          >
+            Cancelar pedido
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   // No itinerary yet → show prompt UI
   if (!itinerary) {
     return (
@@ -775,14 +918,14 @@ export default function AIItinerary({ trip, profile }) {
 
         <div className="flex gap-2">
           <button
-            onClick={handleGenerate}
+            onClick={() => handleGenerate()}
             disabled={loading || !prompt.trim()}
             className="flex-1 py-3 text-sm font-semibold text-white bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-700 hover:to-pink-700 disabled:opacity-50 rounded-xl flex items-center justify-center gap-2 shadow-md"
           >
             {loading ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                A criar plano... (até ~1 min)
+                A criar plano... (pode demorar minutos)
               </>
             ) : (
               <>
@@ -803,7 +946,8 @@ export default function AIItinerary({ trip, profile }) {
         </div>
         {loading && (
           <p className="mt-3 text-[11px] text-slate-400 dark:text-slate-500 text-center">
-            A IA gera o esqueleto e depois preenche cada dia em detalhe, um a um, para garantir que nada fica cortado.
+            Primeiro sai o resumo da viagem e depois cada dia, um a um.
+            Podes ver os outros separadores enquanto esperas. Só não feches a página.
           </p>
         )}
       </div>
@@ -857,6 +1001,71 @@ export default function AIItinerary({ trip, profile }) {
             </button>
           </div>
         </div>
+
+        {/* Já há plano, mas foi pedido outro e a IA estava em baixo. */}
+        {pending && (
+          <div className="mt-3 p-3 bg-amber-50 dark:bg-amber-900/20 rounded-xl border border-amber-200 dark:border-amber-800/40 flex items-start gap-3">
+            <Clock className="w-4 h-4 text-amber-600 dark:text-amber-400 mt-0.5 shrink-0" />
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-medium text-amber-800 dark:text-amber-300">
+                Novo plano na fila
+              </p>
+              <p className="text-xs text-amber-700 dark:text-amber-400 mt-0.5">
+                A IA está em baixo. Este é o plano antigo, o novo aparece quando ficar pronto
+                ({pending.attempts} tentativa{pending.attempts !== 1 ? 's' : ''}).
+              </p>
+            </div>
+            <button
+              onClick={() => handleGenerate(pending.prompt)}
+              disabled={loading}
+              className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white shrink-0"
+            >
+              Tentar agora
+            </button>
+          </div>
+        )}
+
+        {/* O que foi pedido e o plano não tem. Comparado com os dias, não com o
+            que o resumo garante ter incluído. */}
+        {Array.isArray(itinerary.coverage_gaps) && itinerary.coverage_gaps.length > 0 && (
+          <div className="mt-3 p-3 bg-red-50 dark:bg-red-900/20 rounded-xl border border-red-200 dark:border-red-800/40">
+            <div className="flex items-center gap-1.5 mb-2 text-xs font-semibold text-red-700 dark:text-red-400 uppercase tracking-wider">
+              <AlertTriangle className="w-3.5 h-3.5" />
+              Este plano ignorou o que pediste
+            </div>
+            <div className="flex flex-wrap gap-1.5 mb-3">
+              {itinerary.coverage_gaps.map((g, i) => (
+                <span
+                  key={i}
+                  className="text-xs font-medium px-2 py-1 rounded-lg bg-white dark:bg-slate-800 border border-red-200 dark:border-red-800/50 text-red-700 dark:text-red-300"
+                >
+                  {g}
+                </span>
+              ))}
+            </div>
+            <button
+              onClick={() =>
+                runInstruction(
+                  `O plano não inclui: ${itinerary.coverage_gaps.join(', ')}. ` +
+                  `Refaz o plano de forma a que cada um destes sítios tenha pelo menos um dia ` +
+                  `(ou, no caso de sítios concretos, apareça como item do dia da zona onde fica), ` +
+                  `incluindo o transporte entre eles. Não inventes: usa só sítios que existem mesmo. ` +
+                  `Mantém o número de dias.`,
+                  { auto: true }
+                )
+              }
+              disabled={modifying}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white"
+            >
+              {modifying ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <RefreshCw className="w-3 h-3" />
+              )}
+              {modifying ? 'A pedir à IA…' : 'Pedir à IA para incluir'}
+            </button>
+          </div>
+        )}
 
         {/* Rules inferred by the AI from all user instructions */}
         {Array.isArray(itinerary.rules) && itinerary.rules.length > 0 && (
@@ -1088,7 +1297,7 @@ export default function AIItinerary({ trip, profile }) {
                     <button
                       type="button"
                       onClick={() => { setEditingDayNum(null); setEditingDayValue(''); }}
-                      className="text-[11px] text-slate-500 hover:text-slate-700 px-1"
+                      className="text-[11px] text-slate-500 hover:text-slate-700 px-1 dark:text-slate-400"
                     >
                       cancelar
                     </button>
@@ -1229,7 +1438,7 @@ export default function AIItinerary({ trip, profile }) {
                       onClick={(e) => { e.stopPropagation(); replaceItem(day, item); }}
                       disabled={modifying}
                       title="Sugerir alternativa"
-                      className="p-1.5 rounded-lg bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-slate-500 hover:text-purple-600 dark:hover:text-purple-400 shadow-sm disabled:opacity-50"
+                      className="p-1.5 rounded-lg bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-slate-500 hover:text-purple-600 dark:hover:text-purple-400 shadow-sm disabled:opacity-50 dark:text-slate-400"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
                     </button>
@@ -1237,7 +1446,7 @@ export default function AIItinerary({ trip, profile }) {
                       onClick={(e) => { e.stopPropagation(); removeItem(day, item); }}
                       disabled={modifying}
                       title="Remover do plano"
-                      className="p-1.5 rounded-lg bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-slate-500 hover:text-red-500 shadow-sm disabled:opacity-50"
+                      className="p-1.5 rounded-lg bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-slate-500 hover:text-red-500 shadow-sm disabled:opacity-50 dark:text-slate-400"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -1288,7 +1497,7 @@ export default function AIItinerary({ trip, profile }) {
           <Loader2 className="w-4 h-4 animate-spin flex-shrink-0" />
           <div className="flex-1 min-w-0">
             <p className="font-medium">A regenerar plano...</p>
-            <p className="text-[11px] text-slate-300 mt-0.5">Pode demorar até 1 min.</p>
+            <p className="text-[11px] text-slate-300 mt-0.5">Pode demorar alguns minutos.</p>
           </div>
           <button
             onClick={cancelInflight}

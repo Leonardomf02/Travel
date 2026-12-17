@@ -7,8 +7,8 @@ import {
   MapPin,
   Calendar,
   LayoutDashboard,
-  Globe2,
-  BellRing,
+  Compass,
+  Bookmark,
   LogOut,
   Menu,
   X,
@@ -17,13 +17,15 @@ import {
 } from 'lucide-react';
 import { useState, useEffect } from 'react';
 
+// Ordem: o que se usa para planear primeiro (procurar → guardar → marcar),
+// e as duas de consulta no fim.
 const navItems = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
-  { to: '/countries', label: 'Países', icon: Globe2 },
   { to: '/flights', label: 'Voos', icon: Plane },
-  { to: '/deals', label: 'Deals', icon: BellRing },
-  { to: '/visited', label: 'Visitados', icon: MapPin },
+  { to: '/saved', label: 'Guardados', icon: Bookmark },
   { to: '/trips', label: 'Viagens', icon: Calendar },
+  { to: '/explore', label: 'Explorar', icon: Compass },
+  { to: '/visited', label: 'Visitados', icon: MapPin },
 ];
 
 export default function Layout() {
@@ -35,7 +37,12 @@ export default function Layout() {
   const [unseen, setUnseen] = useState(0);
 
   useEffect(() => {
-    api.get('/deals').then((f) => setUnseen(f.unseen || 0)).catch(() => {});
+    const refresh = () => api.get('/deals').then((f) => setUnseen(f.unseen || 0)).catch(() => {});
+    refresh();
+    // A página de Voos marca o feed como visto sem mudar de rota → avisa por evento.
+    const clear = () => setUnseen(0);
+    window.addEventListener('deals-seen', clear);
+    return () => window.removeEventListener('deals-seen', clear);
   }, [location.pathname]);
 
   const handleLogout = () => {
@@ -44,23 +51,23 @@ export default function Layout() {
   };
 
   return (
-    <div className="min-h-screen flex bg-slate-50 dark:bg-slate-900">
+    <div className="h-[100dvh] flex bg-paper dark:bg-paper-dark overflow-hidden">
       {/* Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 w-64 bg-white dark:bg-slate-800 border-r border-slate-100 dark:border-slate-700 flex flex-col transition-transform duration-200 lg:translate-x-0 lg:static ${
+        className={`fixed inset-y-0 left-0 z-50 w-64 bg-paper-card dark:bg-paper-dark-card border-r border-ink/[0.07] dark:border-white/[0.07] flex flex-col transition-transform duration-200 lg:translate-x-0 lg:static ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
         {/* Logo */}
-        <div className="h-16 flex items-center gap-3 px-6 border-b border-slate-100 dark:border-slate-700">
-          <div className="w-8 h-8 bg-brand-600 rounded-lg flex items-center justify-center">
+        <div className="h-16 flex items-center gap-3 px-6 border-b border-ink/[0.07] dark:border-white/[0.07]">
+          <div className="w-8 h-8 bg-brand-700 rounded-full flex items-center justify-center">
             <Plane className="w-4 h-4 text-white" />
           </div>
-          <span className="font-semibold text-lg text-slate-900 dark:text-white">Travel</span>
+          <span className="font-display font-medium text-xl tracking-tight text-ink dark:text-white">Travel</span>
         </div>
 
         {/* Nav */}
-        <nav className="flex-1 py-4 px-3 space-y-1">
+        <nav className="flex-1 py-4 px-3 space-y-1 overflow-y-auto">
           {navItems.map((item) => (
             <NavLink
               key={item.to}
@@ -70,15 +77,15 @@ export default function Layout() {
               className={({ isActive }) =>
                 `flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${
                   isActive
-                    ? 'bg-brand-50 text-brand-700 dark:bg-brand-900/30 dark:text-brand-400'
-                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-slate-200'
+                    ? 'bg-brand-100/70 text-brand-900 font-semibold dark:bg-brand-500/15 dark:text-brand-300'
+                    : 'text-ink/60 hover:bg-ink/5 hover:text-ink dark:text-slate-400 dark:hover:bg-white/5 dark:hover:text-slate-200'
                 }`
               }
             >
               <item.icon className="w-5 h-5" />
               {item.label}
-              {item.to === '/deals' && unseen > 0 && (
-                <span className="ml-auto min-w-[20px] h-5 px-1.5 flex items-center justify-center rounded-full bg-brand-600 text-white text-[11px] font-semibold">
+              {item.to === '/flights' && unseen > 0 && (
+                <span className="ml-auto min-w-[20px] h-5 px-1.5 flex items-center justify-center rounded-full bg-brand-700 text-white text-[11px] font-semibold">
                   {unseen}
                 </span>
               )}
@@ -101,8 +108,8 @@ export default function Layout() {
             onClick={() => setMobileOpen(false)}
             className="flex items-center gap-3 mb-3 px-2 py-1.5 -mx-2 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700/70 transition-colors"
           >
-            <div className="w-9 h-9 rounded-full bg-brand-100 dark:bg-brand-900/40 flex items-center justify-center">
-              <span className="text-sm font-semibold text-brand-700 dark:text-brand-400">
+            <div className="w-9 h-9 rounded-full bg-brand-100 dark:bg-brand-500/20 flex items-center justify-center">
+              <span className="font-display text-sm font-semibold text-brand-800 dark:text-brand-300">
                 {user?.name?.charAt(0)?.toUpperCase()}
               </span>
             </div>
@@ -132,9 +139,9 @@ export default function Layout() {
       )}
 
       {/* Main */}
-      <div className="flex-1 flex flex-col min-h-screen">
+      <div className="flex-1 flex flex-col min-h-0">
         {/* Top bar (mobile) */}
-        <header className="h-16 flex items-center px-4 border-b border-slate-100 dark:border-slate-700 bg-white dark:bg-slate-800 lg:hidden">
+        <header className="h-16 flex items-center px-4 border-b border-ink/[0.07] dark:border-white/[0.07] bg-paper-card dark:bg-paper-dark-card lg:hidden">
           <button
             onClick={() => setMobileOpen(true)}
             className="p-2 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
@@ -142,10 +149,10 @@ export default function Layout() {
             <Menu className="w-5 h-5" />
           </button>
           <div className="flex-1 flex items-center justify-center gap-2">
-            <div className="w-7 h-7 bg-brand-600 rounded-lg flex items-center justify-center">
+            <div className="w-7 h-7 bg-brand-700 rounded-full flex items-center justify-center">
               <Plane className="w-3.5 h-3.5 text-white" />
             </div>
-            <span className="font-semibold text-slate-900 dark:text-white">Travel</span>
+            <span className="font-display font-medium text-lg tracking-tight text-ink dark:text-white">Travel</span>
           </div>
           <button
             onClick={toggle}
@@ -155,7 +162,7 @@ export default function Layout() {
           </button>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 overflow-auto">
+        <main className="flex-1 min-h-0 p-4 sm:p-6 lg:p-8 overflow-auto">
           <Outlet />
         </main>
       </div>

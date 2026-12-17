@@ -111,6 +111,8 @@ def airports() -> list[dict]:
         "code": c["iata"],
         "city": c.get("shortName", c["iata"]),
         "country": c.get("countryName", ""),
+        "lat": c.get("latitude"),
+        "lng": c.get("longitude"),
     } for c in get_map() if c.get("iata")]
 
 
@@ -162,8 +164,8 @@ def _fetch_route(origin: str, info: dict, out_from: str, out_to: str, in_to: str
             r = s.post(f"{base}/search/timetable", json=payload, headers=_headers(), timeout=20)
             if r.status_code == 200:
                 body = r.json()
-                outs = _parse_flights(body.get("outboundFlights", []), origin, dest)
-                ins = _parse_flights(body.get("returnFlights", []), dest, origin)
+                outs = _parse_flights(body.get("outboundFlights") or [], origin, dest)
+                ins = _parse_flights(body.get("returnFlights") or [], dest, origin)
                 out_legs = [Leg("Wizz Air", origin, dest, info["city"], info["country_name"],
                                 f["date"], f["dep_time"], "", f["price_eur"],
                                 _oneway_url(origin, dest, f["date"])) for f in outs]
@@ -180,7 +182,8 @@ def _fetch_route(origin: str, info: dict, out_from: str, out_to: str, in_to: str
 
 
 def collect_legs(origin: str, dests: list[dict], out_from: str, out_to: str,
-                 in_to: str, roundtrip: bool = True) -> dict:
+                 in_to: str, roundtrip: bool = True,
+                 max_routes: int | None = None) -> dict:
     """{dest_code: {"out": [Leg], "in": [Leg]}} para os destinos Wizz da origem.
 
     Concorrência moderada (sessões frescas confinadas a cada thread). Síncrono —
@@ -188,7 +191,8 @@ def collect_legs(origin: str, dests: list[dict], out_from: str, out_to: str,
     """
     if not enabled() or not dests:
         return {}
-    max_routes = int(os.getenv("WIZZ_MAX_ROUTES", "20"))
+    if max_routes is None:
+        max_routes = int(os.getenv("WIZZ_MAX_ROUTES", "20"))
     dests = dests[:max_routes]
     workers = min(4, len(dests))
 

@@ -20,6 +20,8 @@ from datetime import date, datetime, timedelta
 import models
 import trip_finder
 import email_sender
+import visited_filter
+from place_names import country_key
 
 logger = logging.getLogger(__name__)
 
@@ -137,9 +139,7 @@ def _detect(db, user, by_route, scan_start) -> list[dict]:
     threshold = (user.alert_threshold_pct or 35) / 100
     min_n = user.alert_min_nights or 2
     max_n = user.alert_max_nights or 5
-    visited = {
-        (v.country or "").lower() for v in user.visited_places if v.country
-    }
+    visited = visited_filter.visited_countries(user)
 
     deals: list[dict] = []
     for (origin, dest), r in by_route.items():
@@ -148,7 +148,7 @@ def _detect(db, user, by_route, scan_start) -> list[dict]:
         nights = r.get("nights") or 0
         if nights and (nights < min_n or nights > max_n):
             continue
-        if (r.get("destination_country") or "").lower() in visited:
+        if country_key(r.get("destination_country")) in visited:
             continue
 
         median = _baseline(db, origin, dest, scan_start)
@@ -190,7 +190,14 @@ def _detect(db, user, by_route, scan_start) -> list[dict]:
             return_date=r["return_date"],
             outbound_airline=r.get("outbound_airline"),
             return_airline=r.get("return_airline"),
+            outbound_departure_time=r.get("outbound_departure_time"),
+            outbound_arrival_time=r.get("outbound_arrival_time"),
+            return_departure_time=r.get("return_departure_time"),
+            return_arrival_time=r.get("return_arrival_time"),
             booking_url=r["booking_url"],
+            outbound_booking_url=r.get("outbound_booking_url"),
+            return_booking_url=r.get("return_booking_url"),
+            mixed_airlines=bool(r.get("mixed_airlines")),
         )
         db.add(alert)
         deals.append({

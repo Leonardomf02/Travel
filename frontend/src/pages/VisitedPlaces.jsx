@@ -3,21 +3,23 @@ import { api } from '../api';
 import Autocomplete from '../components/Autocomplete';
 import StarRating from '../components/StarRating';
 import Flag from '../components/Flag';
+import VisitDetails from '../components/VisitDetails';
+import { COUNTRIES, countryCode, countryNamePt } from '../lib/countries';
+import { CITIES } from '../lib/cities';
+import { REGIONS, cityPt } from '../lib/destinations';
+import { fold } from '../lib/search';
 import {
   MapPin,
   Globe2,
   Plus,
   X,
-  Trash2,
   Star,
   Euro,
   ChevronDown,
   ChevronUp,
-  Edit3,
   Loader2,
 } from 'lucide-react';
 
-const EXPENSE_CATEGORIES = ['Voos', 'Alojamento', 'Comida', 'Transporte', 'Atividades', 'Outros'];
 
 function ratingClasses(r) {
   if (r >= 8.5) return 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400';
@@ -60,6 +62,9 @@ function RatingBadge({ value, className = '' }) {
   );
 }
 
+const regionNames = (code) =>
+  REGIONS.filter((r) => countryCode(r.country) === code).flatMap((r) => [r.name, ...r.terms]);
+
 export default function VisitedPlaces() {
   const [places, setPlaces] = useState([]);
   const [countryMeta, setCountryMeta] = useState({}); // country -> { id, rating, notes }
@@ -67,7 +72,6 @@ export default function VisitedPlaces() {
   const [showForm, setShowForm] = useState(false);
   const [expandedCountry, setExpandedCountry] = useState(null);
   const [expandedCity, setExpandedCity] = useState(null);
-  const [airports, setAirports] = useState([]);
   const [countries, setCountries] = useState([]);
 
   // Form de cidade
@@ -81,43 +85,70 @@ export default function VisitedPlaces() {
   const [editingId, setEditingId] = useState(null);
   const [saving, setSaving] = useState(false);
 
+  // Form de país (para marcar países sem cidade a registar, ex: Vaticano)
+  const [showCountryForm, setShowCountryForm] = useState(false);
+  const [countryDraft, setCountryDraft] = useState('');
+
   // Rascunho das notas do país enquanto se edita
   const [notesDraft, setNotesDraft] = useState({}); // country -> string
 
-  // Form de gastos
-  const [expenseForm, setExpenseForm] = useState({
-    category: 'Comida',
-    amount: '',
-    description: '',
-  });
-  const [addingExpenseTo, setAddingExpenseTo] = useState(null);
-
   useEffect(() => {
     loadAll();
-    api.get('/flights/airports').then(setAirports).catch(() => {});
     api.get('/flights/countries').then(setCountries).catch(() => {});
   }, []);
 
-  const cityOptions = useMemo(() => {
-    const seen = new Set();
-    const out = [];
-    for (const a of airports) {
-      const key = `${a.city}|${a.country}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      out.push({ label: a.city, sub: a.country, country: a.country });
-    }
-    return out;
-  }, [airports]);
+  // Cidades: o nome fica como as companhias o escrevem (EN), para o filtro de
+  // "cidades visitadas" dos voos bater certo; o nome PT vai ao lado e conta na
+  // pesquisa, tal como os outros nomes da cidade.
+  const cityOptions = useMemo(
+    () =>
+      CITIES.map((c) => {
+        const pt = c.pt;
+        const countryPt = countryNamePt(c.country);
+        return {
+          label: c.city,
+          sub: pt && fold(pt) !== fold(c.city) ? `${pt} · ${countryPt}` : countryPt,
+          country: c.country,
+          terms: c.aliases.join('|'),
+        };
+      }),
+    []
+  );
 
-  const countryOptions = useMemo(() => countries.map((c) => ({ label: c })), [countries]);
+  // Sugestões de país: os destinos com voos primeiro (mantêm o nome que os
+  // voos usam, para o filtro de "países visitados" bater certo) e a seguir
+  // todos os outros do mundo — inclui os que não têm aeroporto (Vaticano,
+  // Mónaco, San Marino...). O nome PT vai como sub e os sinónimos como termos
+  // de pesquisa, para "vaticano" ou "holy see" encontrarem "Vatican City".
+  const countryOptions = useMemo(() => {
+    const byCode = new Map(COUNTRIES.map((c) => [c.code, c]));
+    const option = (label, meta) => ({
+      label,
+      sub: meta && meta.namePt !== label ? meta.namePt : undefined,
+      // + as regiões do país: "Escócia" sugere o Reino Unido
+      terms: meta
+        ? [meta.name, meta.namePt, ...meta.aliases, ...regionNames(meta.code)].join('|')
+        : undefined,
+    });
+
+    const fromFlights = countries.map((c) => ({ name: c, code: countryCode(c) }));
+    const taken = new Set(fromFlights.map((c) => c.code).filter(Boolean));
+    return [
+      ...fromFlights.map((c) => option(c.name, byCode.get(c.code))),
+      ...COUNTRIES.filter((c) => !taken.has(c.code)).map((c) => option(c.name, c)),
+    ];
+  }, [countries]);
 
   // Cidades agrupadas por país, com nota do país (manual) e média das cidades.
+  // Países marcados à mão entram na lista mesmo sem cidades nenhumas.
   const grouped = useMemo(() => {
     const map = new Map();
     for (const p of places) {
       if (!map.has(p.country)) map.set(p.country, []);
       map.get(p.country).push(p);
+    }
+    for (const country of Object.keys(countryMeta)) {
+      if (!map.has(country)) map.set(country, []);
     }
     return Array.from(map.entries())
       .map(([country, cities]) => {
@@ -173,6 +204,32 @@ export default function VisitedPlaces() {
       }));
     } catch {
       // silently fail
+    }
+  };
+
+  // Marca um país como visitado sem lhe associar cidades.
+  const handleAddCountry = async (e) => {
+    e.preventDefault();
+    const country = countryDraft.trim();
+    if (!country) return;
+    setSaving(true);
+    await upsertCountry(country, {});
+    setSaving(false);
+    setCountryDraft('');
+    setShowCountryForm(false);
+    setExpandedCountry(country);
+  };
+
+  const deleteCountry = async (country) => {
+    setCountryMeta((m) => {
+      const next = { ...m };
+      delete next[country];
+      return next;
+    });
+    try {
+      await api.delete(`/visited/countries/${encodeURIComponent(country)}`);
+    } catch {
+      loadAll();
     }
   };
 
@@ -235,18 +292,22 @@ export default function VisitedPlaces() {
     setShowForm(false);
   };
 
-  // ─── Gastos ────────────────────────────────────────────
-  const handleAddExpense = async (placeId) => {
-    if (!expenseForm.amount) return;
+  // ─── Detalhes da cidade ────────────────────────────────
+  // Notas e sítios gravam logo; a lista atualiza antes da resposta.
+  const patchPlace = async (id, patch) => {
+    setPlaces((ps) => ps.map((p) => (p.id === id ? { ...p, ...patch } : p)));
     try {
-      await api.post(`/visited/${placeId}/expenses`, {
-        category: expenseForm.category,
-        amount: parseFloat(expenseForm.amount),
-        description: expenseForm.description || null,
-      });
+      const saved = await api.put(`/visited/${id}`, patch);
+      setPlaces((ps) => ps.map((p) => (p.id === id ? saved : p)));
+    } catch {
+      loadAll();
+    }
+  };
+
+  const addExpense = async (placeId, data) => {
+    try {
+      await api.post(`/visited/${placeId}/expenses`, data);
       await loadAll();
-      setExpenseForm({ category: 'Comida', amount: '', description: '' });
-      setAddingExpenseTo(null);
     } catch {
       // silently fail
     }
@@ -280,24 +341,43 @@ export default function VisitedPlaces() {
             <MapPin className="w-7 h-7 text-emerald-600 dark:text-emerald-400" />
             Sítios Visitados
           </h1>
-          <p className="text-slate-500 dark:text-slate-400 mt-1">
-            Os teus países e cidades, com nota de 0 a 10.
-          </p>
         </div>
-        <button
-          onClick={() => (showForm ? resetForm() : setShowForm(true))}
-          className={showForm ? 'btn-secondary' : 'btn-primary'}
-        >
-          {showForm ? (
-            <>
-              <X className="w-4 h-4 inline mr-1" /> Cancelar
-            </>
-          ) : (
-            <>
-              <Plus className="w-4 h-4 inline mr-1" /> Adicionar cidade
-            </>
-          )}
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            onClick={() => {
+              setShowForm(false);
+              setShowCountryForm((v) => !v);
+            }}
+            className="btn-secondary"
+          >
+            {showCountryForm ? (
+              <>
+                <X className="w-4 h-4 inline mr-1" /> Cancelar
+              </>
+            ) : (
+              <>
+                <Globe2 className="w-4 h-4 inline mr-1" /> Adicionar país
+              </>
+            )}
+          </button>
+          <button
+            onClick={() => {
+              setShowCountryForm(false);
+              showForm ? resetForm() : setShowForm(true);
+            }}
+            className={showForm ? 'btn-secondary' : 'btn-primary'}
+          >
+            {showForm ? (
+              <>
+                <X className="w-4 h-4 inline mr-1" /> Cancelar
+              </>
+            ) : (
+              <>
+                <Plus className="w-4 h-4 inline mr-1" /> Adicionar cidade
+              </>
+            )}
+          </button>
+        </div>
       </div>
 
       {/* Stats */}
@@ -307,6 +387,40 @@ export default function VisitedPlaces() {
           <StatCard icon={MapPin} value={places.length} label={places.length === 1 ? 'Cidade' : 'Cidades'} tint="brand" />
           <StatCard icon={Euro} value={`€${totalSpentAll.toFixed(0)}`} label="Gastos" tint="amber" />
         </div>
+      )}
+
+      {/* Form de país (sem cidades) */}
+      {showCountryForm && (
+        <form onSubmit={handleAddCountry} className="card mb-6">
+          <h3 className="font-semibold text-slate-900 dark:text-white mb-1">
+            Novo país visitado
+          </h3>
+          <p className="text-sm text-slate-500 dark:text-slate-400 mb-4">
+            Para países onde não tens nenhuma cidade para pôr, como o Vaticano ou o Mónaco.
+          </p>
+          <Autocomplete
+            value={countryDraft}
+            onChange={setCountryDraft}
+            suggestions={countryOptions}
+            placeholder="Ex: Vatican City"
+            required
+          />
+          <div className="flex justify-end gap-3 mt-4">
+            <button
+              type="button"
+              onClick={() => {
+                setCountryDraft('');
+                setShowCountryForm(false);
+              }}
+              className="btn-secondary"
+            >
+              Cancelar
+            </button>
+            <button type="submit" disabled={saving || !countryDraft.trim()} className="btn-primary">
+              {saving ? 'A guardar...' : 'Adicionar'}
+            </button>
+          </div>
+        </form>
       )}
 
       {/* Form de cidade */}
@@ -347,7 +461,7 @@ export default function VisitedPlaces() {
               />
             </div>
             <div>
-              <label className="label">Classificação (0–10)</label>
+              <label className="label">Nota geral (0 a 10)</label>
               <div className="mt-2">
                 <StarRating
                   value={form.rating}
@@ -380,9 +494,9 @@ export default function VisitedPlaces() {
       {grouped.length === 0 ? (
         <div className="card text-center py-12">
           <Globe2 className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-          <p className="text-slate-500">Ainda não adicionaste nenhum país.</p>
+          <p className="text-slate-500 dark:text-slate-400">Ainda não adicionaste nenhum país.</p>
           <p className="text-sm text-slate-400 mt-1">
-            Adiciona as cidades onde já estiveste — ficam agrupadas por país.
+            Adiciona as cidades onde já foste.
           </p>
         </div>
       ) : (
@@ -407,7 +521,7 @@ export default function VisitedPlaces() {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <h3 className="text-lg font-bold text-slate-900 dark:text-white">
-                        {group.country}
+                        {countryNamePt(group.country)}
                       </h3>
                       <RatingBadge value={group.rating} />
                     </div>
@@ -438,7 +552,7 @@ export default function VisitedPlaces() {
                     {/* Nota e notas do país */}
                     <div className="p-4 bg-slate-50 dark:bg-slate-700/40 rounded-xl">
                       <p className="text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">
-                        A tua nota a {group.country}
+                        A tua nota a {countryNamePt(group.country)}
                       </p>
                       <StarRating
                         value={group.rating || 0}
@@ -451,7 +565,7 @@ export default function VisitedPlaces() {
                           setNotesDraft((d) => ({ ...d, [group.country]: e.target.value }))
                         }
                         className="input mt-3 min-h-[64px] resize-y"
-                        placeholder={`O que achaste de ${group.country}?`}
+                        placeholder={`O que achaste de ${countryNamePt(group.country)}?`}
                       />
                       {notesChanged && (
                         <div className="flex justify-end gap-2 mt-2">
@@ -490,13 +604,28 @@ export default function VisitedPlaces() {
                       <h4 className="text-sm font-medium text-slate-700 dark:text-slate-300">
                         Cidades
                       </h4>
-                      <button
-                        onClick={() => addCityToCountry(group.country)}
-                        className="text-xs text-brand-600 hover:text-brand-700 font-medium"
-                      >
-                        + Adicionar cidade
-                      </button>
+                      <div className="flex items-center gap-3">
+                        {group.cities.length === 0 && (
+                          <button
+                            onClick={() => deleteCountry(group.country)}
+                            className="text-xs text-red-500 hover:text-red-600 font-medium"
+                          >
+                            Remover país
+                          </button>
+                        )}
+                        <button
+                          onClick={() => addCityToCountry(group.country)}
+                          className="text-xs text-brand-600 hover:text-brand-700 font-medium"
+                        >
+                          + Adicionar cidade
+                        </button>
+                      </div>
                     </div>
+                    {group.cities.length === 0 && (
+                      <p className="text-sm text-slate-400 dark:text-slate-500">
+                        Sem cidades registadas neste país.
+                      </p>
+                    )}
 
                     <div className="space-y-2">
                       {group.cities.map((place) => {
@@ -516,7 +645,7 @@ export default function VisitedPlaces() {
                               <div className="flex-1 min-w-0">
                                 <div className="flex items-center gap-2 flex-wrap">
                                   <span className="font-medium text-slate-900 dark:text-white">
-                                    {place.city}
+                                    {cityPt(place.city, place.country)}
                                   </span>
                                   <RatingBadge value={place.rating} />
                                 </div>
@@ -542,166 +671,16 @@ export default function VisitedPlaces() {
                               )}
                             </div>
 
-                            {/* Cidade expandida */}
                             {cityOpen && (
                               <div className="px-3 pb-3 border-t border-slate-100 dark:border-slate-700">
-                                {place.notes && (
-                                  <p className="text-sm text-slate-600 dark:text-slate-300 mt-3">
-                                    {place.notes}
-                                  </p>
-                                )}
-
-                                {/* Gastos */}
-                                <div className="mt-3">
-                                  <div className="flex items-center justify-between mb-2">
-                                    <h5 className="text-sm font-medium text-slate-700 dark:text-slate-300">
-                                      Gastos
-                                    </h5>
-                                    <button
-                                      onClick={() =>
-                                        setAddingExpenseTo(
-                                          addingExpenseTo === place.id ? null : place.id
-                                        )
-                                      }
-                                      className="text-xs text-brand-600 hover:text-brand-700 font-medium"
-                                    >
-                                      + Adicionar gasto
-                                    </button>
-                                  </div>
-
-                                  {place.expenses && place.expenses.length > 0 ? (
-                                    <div className="space-y-1.5">
-                                      {place.expenses.map((exp) => (
-                                        <div
-                                          key={exp.id}
-                                          className="flex items-center justify-between py-1.5 px-3 bg-slate-50 dark:bg-slate-700/40 rounded-lg text-sm"
-                                        >
-                                          <div className="flex items-center gap-2 min-w-0">
-                                            <span className="font-medium text-slate-700 dark:text-slate-300">
-                                              {exp.category}
-                                            </span>
-                                            {exp.description && (
-                                              <span className="text-slate-400 truncate">
-                                                — {exp.description}
-                                              </span>
-                                            )}
-                                          </div>
-                                          <div className="flex items-center gap-2 shrink-0">
-                                            <span className="font-medium text-slate-900 dark:text-white">
-                                              €{exp.amount.toFixed(2)}
-                                            </span>
-                                            <button
-                                              onClick={() =>
-                                                handleDeleteExpense(place.id, exp.id)
-                                              }
-                                              className="text-slate-400 hover:text-red-500"
-                                            >
-                                              <X className="w-3.5 h-3.5" />
-                                            </button>
-                                          </div>
-                                        </div>
-                                      ))}
-                                    </div>
-                                  ) : (
-                                    <p className="text-sm text-slate-400">Sem gastos registados.</p>
-                                  )}
-                                </div>
-
-                                {/* Form de gasto */}
-                                {addingExpenseTo === place.id && (
-                                  <div className="mt-3 p-4 bg-slate-50 dark:bg-slate-700/40 rounded-xl">
-                                    <div className="grid sm:grid-cols-3 gap-3 mb-3">
-                                      <div>
-                                        <label className="text-xs font-medium text-slate-500">
-                                          Categoria
-                                        </label>
-                                        <select
-                                          value={expenseForm.category}
-                                          onChange={(e) =>
-                                            setExpenseForm({
-                                              ...expenseForm,
-                                              category: e.target.value,
-                                            })
-                                          }
-                                          className="input mt-1"
-                                        >
-                                          {EXPENSE_CATEGORIES.map((c) => (
-                                            <option key={c} value={c}>
-                                              {c}
-                                            </option>
-                                          ))}
-                                        </select>
-                                      </div>
-                                      <div>
-                                        <label className="text-xs font-medium text-slate-500">
-                                          Valor (€)
-                                        </label>
-                                        <input
-                                          type="number"
-                                          step="0.01"
-                                          value={expenseForm.amount}
-                                          onChange={(e) =>
-                                            setExpenseForm({
-                                              ...expenseForm,
-                                              amount: e.target.value,
-                                            })
-                                          }
-                                          className="input mt-1"
-                                          placeholder="0.00"
-                                        />
-                                      </div>
-                                      <div>
-                                        <label className="text-xs font-medium text-slate-500">
-                                          Descrição
-                                        </label>
-                                        <input
-                                          type="text"
-                                          value={expenseForm.description}
-                                          onChange={(e) =>
-                                            setExpenseForm({
-                                              ...expenseForm,
-                                              description: e.target.value,
-                                            })
-                                          }
-                                          className="input mt-1"
-                                          placeholder="Opcional"
-                                        />
-                                      </div>
-                                    </div>
-                                    <div className="flex justify-end gap-2">
-                                      <button
-                                        onClick={() => setAddingExpenseTo(null)}
-                                        className="btn-secondary text-sm py-1.5 px-3"
-                                      >
-                                        Cancelar
-                                      </button>
-                                      <button
-                                        onClick={() => handleAddExpense(place.id)}
-                                        className="btn-primary text-sm py-1.5 px-3"
-                                      >
-                                        Adicionar
-                                      </button>
-                                    </div>
-                                  </div>
-                                )}
-
-                                {/* Ações da cidade */}
-                                <div className="flex items-center justify-end gap-2 mt-3">
-                                  <button
-                                    onClick={() => handleEdit(place)}
-                                    className="btn-secondary text-sm py-1.5 px-3 flex items-center gap-1.5"
-                                  >
-                                    <Edit3 className="w-3.5 h-3.5" />
-                                    Editar
-                                  </button>
-                                  <button
-                                    onClick={() => handleDelete(place.id)}
-                                    className="btn-danger text-sm py-1.5 px-3 flex items-center gap-1.5"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                    Apagar
-                                  </button>
-                                </div>
+                                <VisitDetails
+                                  place={place}
+                                  onPatch={(patch) => patchPlace(place.id, patch)}
+                                  onAddExpense={(data) => addExpense(place.id, data)}
+                                  onDeleteExpense={(expId) => handleDeleteExpense(place.id, expId)}
+                                  onEdit={() => handleEdit(place)}
+                                  onDelete={() => handleDelete(place.id)}
+                                />
                               </div>
                             )}
                           </div>

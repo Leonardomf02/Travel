@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { api } from '../api';
 
 export default function Login() {
   const { login } = useAuth();
@@ -9,6 +10,11 @@ export default function Login() {
   const [password, setPassword] = useState('');
   const [remember, setRemember] = useState(true);
   const [error, setError] = useState('');
+  const [registerOpen, setRegisterOpen] = useState(false);
+
+  useEffect(() => {
+    api.get('/auth/config').then((c) => setRegisterOpen(!!c.register_open)).catch(() => {});
+  }, []);
   const [loading, setLoading] = useState(false);
 
   const handleSubmit = async (e) => {
@@ -20,7 +26,7 @@ export default function Login() {
       await login(email, password, remember);
       navigate('/');
     } catch (err) {
-      setError(err.message || 'Failed to login');
+      setError(err.message || 'Não deu para entrar.');
     } finally {
       setLoading(false);
     }
@@ -53,7 +59,7 @@ export default function Login() {
               autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-slate-400 placeholder:text-slate-400"
+              className="w-full px-4 py-3 bg-white text-slate-900 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-slate-400 placeholder:text-slate-400"
               placeholder="Email"
               required
             />
@@ -64,7 +70,7 @@ export default function Login() {
               autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-slate-400 placeholder:text-slate-400"
+              className="w-full px-4 py-3 bg-white text-slate-900 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-slate-400 placeholder:text-slate-400"
               placeholder="Password"
               required
             />
@@ -88,12 +94,14 @@ export default function Login() {
             </button>
           </form>
 
+          {registerOpen && (
           <p className="mt-5 text-center text-sm text-slate-500">
             Não tens conta?{' '}
             <Link to="/register" className="text-slate-900 font-medium hover:underline">
               Criar conta
             </Link>
           </p>
+          )}
         </div>
       </div>
     </div>

@@ -17,3 +17,11 @@ dist/
 # IDE
 .vscode/
 .idea/
+
+# NAS: login do painel e o YAML com as chaves (o repositório é público)
+.env.nas
+nas-compose.yml
+
+# O repositório é público: nada que diga onde está a NAS nem que portas tem abertas.
+DEPLOY-NAS.md
+backend/token.txt

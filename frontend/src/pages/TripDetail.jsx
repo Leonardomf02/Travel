@@ -1,8 +1,20 @@
 import { useState, useEffect } from 'react';
-import { useParams, Link, useNavigate } from 'react-router-dom';
+import { useParams, Link, useNavigate, useLocation } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../context/AuthContext';
 import AIItinerary from '../components/AIItinerary';
+import PlacesPicker from '../components/PlacesPicker';
+import TripWhenPicker from '../components/TripWhenPicker';
+import Flag from '../components/Flag';
+import {
+  citiesLabel,
+  countriesLabel,
+  isFlexible,
+  tripCities,
+  tripDays,
+  tripNights,
+  whenLabel,
+} from '../lib/trips';
 import {
   ArrowLeft,
   Calendar,
@@ -274,13 +286,16 @@ function WikiGallery({ query, className, fallbackIcon: FallbackIcon = MapPin }) 
 export default function TripDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const { user } = useAuth();
   const [trip, setTrip] = useState(null);
   const [suggestions, setSuggestions] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadingSuggestions, setLoadingSuggestions] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [activeTab, setActiveTab] = useState('overview');
+  // Vindo do "Criar viagem" com o plano pedido: abre logo no separador do plano.
+  const autoPlan = Boolean(location.state?.autoPlan);
+  const [activeTab, setActiveTab] = useState(autoPlan ? 'plan' : 'overview');
   const [selectedItem, setSelectedItem] = useState(null);
   const [showAllFree, setShowAllFree] = useState(false);
   const [showAllPaid, setShowAllPaid] = useState(false);
@@ -298,7 +313,15 @@ export default function TripDetail() {
   // Edit trip
   const [editing, setEditing] = useState(false);
   const [editForm, setEditForm] = useState({});
+  const [editError, setEditError] = useState('');
   const [savingTrip, setSavingTrip] = useState(false);
+
+  // Cidade em foco nos separadores de sugestões (uma viagem pode ter várias).
+  const [focusIdx, setFocusIdx] = useState(0);
+  const cities = trip ? tripCities(trip) : [];
+  const focus = cities[focusIdx] || cities[0] || null;
+  const focusCity = focus?.city || trip?.destination || '';
+  const focusCountry = focus?.country || trip?.country || '';
 
   useEffect(() => {
     loadData();
@@ -308,34 +331,39 @@ export default function TripDetail() {
     try {
       const tripData = await api.get(`/trips/${id}`);
       setTrip(tripData);
-
-      // Load AI suggestions
-      setLoadingSuggestions(true);
-      try {
-        const startDate = new Date(tripData.start_date);
-        const endDate = new Date(tripData.end_date);
-        const nights = Math.round((endDate - startDate) / (1000 * 60 * 60 * 24));
-
-        const suggestionsData = await api.post('/ai/suggestions', {
-          destination: tripData.destination,
-          country: tripData.country,
-          nights: nights || 3,
-          travelers: tripData.travelers || 1,
-          check_in: tripData.start_date,
-          check_out: tripData.end_date,
-        });
-        setSuggestions(suggestionsData);
-      } catch {
-        setSuggestions(null);
-      } finally {
-        setLoadingSuggestions(false);
-      }
     } catch {
       navigate('/trips');
     } finally {
       setLoading(false);
     }
   };
+
+  // Sugestões (sítios/comida/alojamento) da cidade em foco.
+  useEffect(() => {
+    if (!trip || !focusCity) return;
+    let cancelled = false;
+
+    setLoadingSuggestions(true);
+    setSuggestions(null);
+    setShowAllFree(false);
+    setShowAllPaid(false);
+    setShowAllFood(false);
+
+    api
+      .post('/ai/suggestions', {
+        destination: focusCity,
+        country: focusCountry,
+        nights: tripNights(trip) || 3,
+        travelers: trip.travelers || 1,
+        check_in: trip.start_date,
+        check_out: trip.end_date,
+      })
+      .then((data) => { if (!cancelled) setSuggestions(data); })
+      .catch(() => { if (!cancelled) setSuggestions(null); })
+      .finally(() => { if (!cancelled) setLoadingSuggestions(false); });
+
+    return () => { cancelled = true; };
+  }, [trip?.id, focusCity, focusCountry, trip?.start_date, trip?.end_date, trip?.travelers]);
 
   const handleAddExpense = async (e) => {
     e.preventDefault();
@@ -369,14 +397,44 @@ export default function TripDetail() {
 
   const handleEditTrip = async (e) => {
     e.preventDefault();
-    setSavingTrip(true);
+    setEditError('');
 
+    const flexible = editForm.date_mode === 'flexible';
+    if (!editForm.cities?.length) {
+      setEditError('Adiciona pelo menos um sítio.');
+      return;
+    }
+    if (flexible && (!editForm.approx_days || !editForm.months?.length)) {
+      setEditError('Indica quantos dias e em que mês(es).');
+      return;
+    }
+    if (!flexible && (!editForm.start_date || !editForm.end_date)) {
+      setEditError('Preenche as datas de início e fim.');
+      return;
+    }
+
+    const payload = {
+      cities: editForm.cities,
+      date_mode: editForm.date_mode || 'exact',
+      travelers: editForm.travelers || 1,
+      notes: editForm.notes || null,
+      ...(flexible
+        ? { approx_days: editForm.approx_days, months: editForm.months }
+        : {
+            start_date: editForm.start_date,
+            end_date: editForm.end_date,
+            start_time: editForm.start_time || null,
+            end_time: editForm.end_time || null,
+          }),
+    };
+
+    setSavingTrip(true);
     try {
-      await api.put(`/trips/${id}`, editForm);
+      await api.put(`/trips/${id}`, payload);
       await loadData();
       setEditing(false);
-    } catch {
-      // silently fail
+    } catch (err) {
+      setEditError(err.message || 'Não foi possível guardar.');
     } finally {
       setSavingTrip(false);
     }
@@ -401,9 +459,7 @@ export default function TripDetail() {
     if (!trip || !suggestions || loadingMore) return;
     setLoadingMore(true);
     try {
-      const startDate = new Date(trip.start_date);
-      const endDate = new Date(trip.end_date);
-      const n = Math.round((endDate - startDate) / (1000 * 60 * 60 * 24));
+      const n = tripNights(trip);
       // Collect existing names to exclude
       const existingAttractions = [
         ...(suggestions.attractions?.free || []).map((i) => i.name),
@@ -412,8 +468,8 @@ export default function TripDetail() {
       const existingFood = (suggestions.food || []).map((i) => i.name);
 
       const more = await api.post('/ai/suggestions/more', {
-        destination: trip.destination,
-        country: trip.country,
+        destination: focusCity,
+        country: focusCountry,
         nights: n || 3,
         travelers: trip.travelers || 1,
         check_in: trip.start_date,
@@ -465,6 +521,7 @@ export default function TripDetail() {
   if (!trip) return null;
 
   const nights = getNights();
+  const flexible = isFlexible(trip);
   const expensesByCategory = getExpensesByCategory();
 
   const tabs = [
@@ -482,7 +539,7 @@ export default function TripDetail() {
       <div className="mb-6">
         <Link
           to="/trips"
-          className="inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-700 mb-4"
+          className="inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-700 mb-4 dark:text-slate-400"
         >
           <ArrowLeft className="w-4 h-4" />
           Voltar às viagens
@@ -491,28 +548,43 @@ export default function TripDetail() {
         <div className="flex items-start justify-between">
           <div>
             <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white">
-              {trip.destination}
+              {citiesLabel(trip)}
             </h1>
-            <div className="flex items-center gap-3 mt-1 text-slate-500 dark:text-slate-400">
-              <span>{trip.country}</span>
-              <span className="text-slate-300">•</span>
-              <span>
-                {new Date(trip.start_date).toLocaleDateString('pt-PT', {
-                  day: 'numeric',
-                  month: 'long',
-                })}
-                {' → '}
-                {new Date(trip.end_date).toLocaleDateString('pt-PT', {
-                  day: 'numeric',
-                  month: 'long',
-                  year: 'numeric',
-                })}
-              </span>
-              <span className="text-slate-300">•</span>
-              <span>
-                {nights} noite{nights !== 1 ? 's' : ''}
-              </span>
-              {(trip.start_time || trip.end_time) && (
+            {tripCities(trip).length > 1 && (
+              <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                {tripCities(trip).map((c, i) => (
+                  <span
+                    key={`${c.city}-${i}`}
+                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-700 text-xs text-slate-600 dark:text-slate-300"
+                  >
+                    <Flag country={c.country} className="w-3.5 h-2.5 rounded-sm" />
+                    {c.city}
+                  </span>
+                ))}
+              </div>
+            )}
+            <div className="flex items-center gap-3 mt-1 text-slate-500 dark:text-slate-400 flex-wrap">
+              {countriesLabel(trip) && (
+                <>
+                  <span>{countriesLabel(trip)}</span>
+                  <span className="text-slate-300">•</span>
+                </>
+              )}
+              {flexible ? (
+                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400 text-sm font-medium">
+                  <Calendar className="w-3.5 h-3.5" />
+                  Por marcar · {whenLabel(trip)}
+                </span>
+              ) : (
+                <>
+                  <span>{whenLabel(trip, { long: true })}</span>
+                  <span className="text-slate-300">•</span>
+                  <span>
+                    {nights} noite{nights !== 1 ? 's' : ''}
+                  </span>
+                </>
+              )}
+              {!flexible && (trip.start_time || trip.end_time) && (
                 <>
                   <span className="text-slate-300">•</span>
                   <span className="flex items-center gap-1">
@@ -538,12 +610,14 @@ export default function TripDetail() {
                 setEditing(false);
               } else {
                 setEditForm({
-                  destination: trip.destination,
-                  country: trip.country,
+                  cities: tripCities(trip),
+                  date_mode: trip.date_mode || 'exact',
                   start_date: trip.start_date,
                   end_date: trip.end_date,
                   start_time: trip.start_time || '',
                   end_time: trip.end_time || '',
+                  approx_days: trip.approx_days || tripDays(trip),
+                  months: trip.months || [],
                   travelers: trip.travelers || 1,
                   notes: trip.notes || '',
                 });
@@ -560,78 +634,24 @@ export default function TripDetail() {
 
       {/* Edit Form */}
       {editing && (
-        <form onSubmit={handleEditTrip} className="card mb-6">
-          <div className="grid sm:grid-cols-2 gap-4 mb-4">
-            <div>
-              <label className="label">Destino</label>
-              <input
-                type="text"
-                value={editForm.destination}
-                onChange={(e) =>
-                  setEditForm({ ...editForm, destination: e.target.value })
-                }
-                className="input"
-                required
-              />
-            </div>
-            <div>
-              <label className="label">País</label>
-              <input
-                type="text"
-                value={editForm.country}
-                onChange={(e) =>
-                  setEditForm({ ...editForm, country: e.target.value })
-                }
-                className="input"
-                required
-              />
-            </div>
-            <div>
-              <label className="label">Data início</label>
-              <input
-                type="date"
-                value={editForm.start_date}
-                onChange={(e) =>
-                  setEditForm({ ...editForm, start_date: e.target.value })
-                }
-                className="input"
-                required
-              />
-            </div>
-            <div>
-              <label className="label">Data fim</label>
-              <input
-                type="date"
-                value={editForm.end_date}
-                onChange={(e) =>
-                  setEditForm({ ...editForm, end_date: e.target.value })
-                }
-                className="input"
-                required
-              />
-            </div>
-            <div>
-              <label className="label">Hora chegada <span className="font-normal text-slate-400 text-xs">(opcional)</span></label>
-              <input
-                type="time"
-                value={editForm.start_time || ''}
-                onChange={(e) =>
-                  setEditForm({ ...editForm, start_time: e.target.value })
-                }
-                className="input"
-              />
-            </div>
-            <div>
-              <label className="label">Hora partida <span className="font-normal text-slate-400 text-xs">(opcional)</span></label>
-              <input
-                type="time"
-                value={editForm.end_time || ''}
-                onChange={(e) =>
-                  setEditForm({ ...editForm, end_time: e.target.value })
-                }
-                className="input"
-              />
-            </div>
+        <form onSubmit={handleEditTrip} className="card mb-6 space-y-5">
+          {editError && <p className="text-sm text-red-500">{editError}</p>}
+
+          <div>
+            <label className="label">Sítios</label>
+            <PlacesPicker
+              value={editForm.cities || []}
+              onChange={(cities) => { setEditForm({ ...editForm, cities }); setEditError(''); }}
+              onError={setEditError}
+            />
+          </div>
+
+          <TripWhenPicker
+            value={editForm}
+            onChange={(next) => setEditForm({ ...editForm, ...next })}
+          />
+
+          <div className="grid sm:grid-cols-2 gap-4">
             <div>
               <label className="label">Viajantes</label>
               <div className="relative">
@@ -642,14 +662,15 @@ export default function TripDetail() {
                   max="20"
                   value={editForm.travelers || 1}
                   onChange={(e) =>
-                    setEditForm({ ...editForm, travelers: parseInt(e.target.value) || 1 })
+                    setEditForm({ ...editForm, travelers: parseInt(e.target.value, 10) || 1 })
                   }
                   className="input pl-9"
                 />
               </div>
             </div>
           </div>
-          <div className="mb-4">
+
+          <div>
             <label className="label">Notas</label>
             <textarea
               value={editForm.notes}
@@ -692,6 +713,27 @@ export default function TripDetail() {
         ))}
       </div>
 
+      {/* Cidade em foco — as sugestões são de uma cidade de cada vez */}
+      {cities.length > 1 && ['attractions', 'food', 'accommodation'].includes(activeTab) && (
+        <div className="flex items-center gap-2 mb-5 flex-wrap">
+          <span className="text-xs text-slate-400 dark:text-slate-500">Sugestões para:</span>
+          {cities.map((c, i) => (
+            <button
+              key={`${c.city}-${i}`}
+              onClick={() => setFocusIdx(i)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+                i === focusIdx
+                  ? 'bg-brand-700 text-white'
+                  : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-600'
+              }`}
+            >
+              <Flag country={c.country} className="w-4 h-3 rounded-sm" />
+              {c.city}
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* Tab Content */}
       {activeTab === 'overview' && (
         <div className="grid sm:grid-cols-3 gap-4">
@@ -701,8 +743,13 @@ export default function TripDetail() {
               <h3 className="font-medium text-slate-700 dark:text-slate-300">Duração</h3>
             </div>
             <p className="text-2xl font-bold text-slate-900 dark:text-white">
-              {nights} noite{nights !== 1 ? 's' : ''}
+              {flexible
+                ? `~${tripDays(trip)} dia${tripDays(trip) !== 1 ? 's' : ''}`
+                : `${nights} noite${nights !== 1 ? 's' : ''}`}
             </p>
+            {flexible && (
+              <p className="text-xs text-slate-400 mt-1">{whenLabel(trip)} · ainda sem datas</p>
+            )}
           </div>
           <div className="card">
             <div className="flex items-center gap-2 mb-2">
@@ -725,8 +772,8 @@ export default function TripDetail() {
 
           {trip.notes && (
             <div className="card sm:col-span-3">
-              <h3 className="font-medium text-slate-700 mb-2">Notas</h3>
-              <p className="text-slate-600 text-sm whitespace-pre-wrap">
+              <h3 className="font-medium text-slate-700 mb-2 dark:text-slate-300">Notas</h3>
+              <p className="text-slate-600 text-sm whitespace-pre-wrap dark:text-slate-300">
                 {trip.notes}
               </p>
             </div>
@@ -744,8 +791,8 @@ export default function TripDetail() {
                   >
                     <span className="text-xl">{CATEGORY_ICONS[cat] || '📦'}</span>
                     <div>
-                      <p className="text-sm text-slate-500">{cat}</p>
-                      <p className="font-semibold text-slate-900">
+                      <p className="text-sm text-slate-500 dark:text-slate-400">{cat}</p>
+                      <p className="font-semibold text-slate-900 dark:text-white">
                         €{amount.toFixed(2)}
                       </p>
                     </div>
@@ -757,7 +804,7 @@ export default function TripDetail() {
         </div>
       )}
 
-      {activeTab === 'plan' && <AIItinerary trip={trip} profile={user} />}
+      {activeTab === 'plan' && <AIItinerary trip={trip} profile={user} autoStart={autoPlan} />}
 
       {activeTab === 'attractions' && (
         loadingSuggestions ? (
@@ -785,7 +832,7 @@ export default function TripDetail() {
                     onClick={() => setSelectedItem({ ...item, _type: 'attraction', _isFree: true })}
                   >
                     <div className="relative h-40 overflow-hidden">
-                      <WikiImage query={`${item.name} ${trip.destination}`} className="w-full h-full" fallbackIcon={Landmark} showCount />
+                      <WikiImage query={`${item.name} ${focusCity}`} className="w-full h-full" fallbackIcon={Landmark} showCount />
                       <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent" />
                       <span className="absolute top-2 left-2 text-[10px] font-medium text-white/90 px-2 py-0.5 rounded-full bg-white/20 backdrop-blur-sm capitalize">{item.category || 'Atração'}</span>
                       <span className="absolute top-2 right-2 text-[10px] font-bold text-white bg-emerald-500/90 px-2 py-0.5 rounded-full">Grátis</span>
@@ -829,7 +876,7 @@ export default function TripDetail() {
                     onClick={() => setSelectedItem({ ...item, _type: 'attraction', _isFree: false })}
                   >
                     <div className="relative h-40 overflow-hidden">
-                      <WikiImage query={`${item.name} ${trip.destination}`} className="w-full h-full" fallbackIcon={Landmark} showCount />
+                      <WikiImage query={`${item.name} ${focusCity}`} className="w-full h-full" fallbackIcon={Landmark} showCount />
                       <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent" />
                       <span className="absolute top-2 left-2 text-[10px] font-medium text-white/90 px-2 py-0.5 rounded-full bg-white/20 backdrop-blur-sm capitalize">{item.category || 'Atração'}</span>
                       {item.price > 0 && (
@@ -863,7 +910,7 @@ export default function TripDetail() {
           <button
             onClick={handleLoadMore}
             disabled={loadingMore}
-            className="mt-6 w-full py-3 text-sm font-medium text-white bg-gradient-to-r from-brand-600 to-purple-600 hover:from-brand-700 hover:to-purple-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl transition-all flex items-center justify-center gap-2 shadow-md hover:shadow-lg"
+            className="mt-6 w-full py-3 text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl transition-all flex items-center justify-center gap-2 shadow-md hover:shadow-lg"
           >
             {loadingMore ? (
               <>
@@ -898,7 +945,7 @@ export default function TripDetail() {
         <div>
           <h3 className="text-lg font-semibold text-slate-900 dark:text-white mb-4 flex items-center gap-2">
             <Utensils className="w-5 h-5 text-orange-500" />
-            Onde comer em {trip.destination}
+            Onde comer em {focusCity}
             <span className="text-xs font-normal text-slate-400 ml-1">({suggestions.food.length})</span>
           </h3>
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -909,7 +956,7 @@ export default function TripDetail() {
                 onClick={() => setSelectedItem({ ...item, _type: 'food' })}
               >
                 <div className="relative h-40 overflow-hidden">
-                  <WikiImage query={`${item.name} restaurant ${trip.destination}`} className="w-full h-full" fallbackIcon={Utensils} showCount />
+                  <WikiImage query={`${item.name} restaurant ${focusCity}`} className="w-full h-full" fallbackIcon={Utensils} showCount />
                   <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent" />
                   <span className="absolute top-2 left-2 text-[10px] font-medium text-white/90 px-2 py-0.5 rounded-full bg-white/20 backdrop-blur-sm">{item.type}</span>
                   <span className="absolute top-2 right-2 text-xs font-bold text-white bg-orange-500/90 px-2 py-0.5 rounded-full">{item.price_range}</span>
@@ -980,10 +1027,10 @@ export default function TripDetail() {
         <div>
           <h3 className="text-lg font-semibold text-slate-900 dark:text-white mb-1 flex items-center gap-2">
             <Home className="w-5 h-5 text-purple-500" />
-            Alojamento em {trip.destination}
+            Alojamento em {focusCity}
           </h3>
-          <p className="text-sm text-slate-400 dark:text-slate-500 mb-4 flex items-center gap-3">
-            <span>{new Date(trip.start_date).toLocaleDateString('pt-PT', { day: 'numeric', month: 'short' })} → {new Date(trip.end_date).toLocaleDateString('pt-PT', { day: 'numeric', month: 'short' })}</span>
+          <p className="text-sm text-slate-400 dark:text-slate-500 mb-4 flex items-center gap-3 flex-wrap">
+            <span>{whenLabel(trip)}{flexible && ' (preços de referência, datas por marcar)'}</span>
             <span>•</span>
             <span>{nights} noite{nights !== 1 ? 's' : ''}</span>
             <span>•</span>
@@ -1053,7 +1100,7 @@ export default function TripDetail() {
       {activeTab === 'expenses' && (
         <div>
           <div className="flex items-center justify-between mb-4">
-            <h3 className="text-lg font-semibold text-slate-900 flex items-center gap-2">
+            <h3 className="text-lg font-semibold text-slate-900 flex items-center gap-2 dark:text-white">
               <DollarSign className="w-5 h-5 text-emerald-500" />
               Gastos da viagem
             </h3>
@@ -1162,10 +1209,10 @@ export default function TripDetail() {
                     return (
                       <div key={cat}>
                         <div className="flex items-center justify-between text-sm mb-1">
-                          <span className="text-slate-600">
+                          <span className="text-slate-600 dark:text-slate-300">
                             {CATEGORY_ICONS[cat] || '📦'} {cat}
                           </span>
-                          <span className="font-medium text-slate-900">
+                          <span className="font-medium text-slate-900 dark:text-white">
                             €{amount.toFixed(2)}{' '}
                             <span className="text-slate-400">
                               ({percent.toFixed(0)}%)
@@ -1201,12 +1248,12 @@ export default function TripDetail() {
                         {exp.category}
                       </p>
                       {exp.description && (
-                        <p className="text-xs text-slate-500">{exp.description}</p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">{exp.description}</p>
                       )}
                     </div>
                   </div>
                   <div className="flex items-center gap-3">
-                    <span className="font-semibold text-slate-900">
+                    <span className="font-semibold text-slate-900 dark:text-white">
                       €{exp.amount.toFixed(2)}
                     </span>
                     <button
@@ -1222,7 +1269,7 @@ export default function TripDetail() {
           ) : (
             <div className="text-center py-8">
               <DollarSign className="w-10 h-10 text-slate-300 mx-auto mb-2" />
-              <p className="text-slate-500 text-sm">
+              <p className="text-slate-500 text-sm dark:text-slate-400">
                 Nenhum gasto registado para esta viagem.
               </p>
             </div>
@@ -1249,7 +1296,7 @@ export default function TripDetail() {
             {/* Image Gallery with navigation */}
             <div className="relative h-64 sm:h-72 overflow-hidden">
               <WikiGallery
-                query={selectedItem._type === 'food' ? `${selectedItem.name} restaurant ${trip.destination}` : `${selectedItem.name} ${trip.destination}`}
+                query={selectedItem._type === 'food' ? `${selectedItem.name} restaurant ${focusCity}` : `${selectedItem.name} ${focusCity}`}
                 className="w-full h-full"
                 fallbackIcon={selectedItem._type === 'food' ? Utensils : Landmark}
               />
@@ -1258,7 +1305,7 @@ export default function TripDetail() {
                 <h3 className="text-2xl font-bold text-white drop-shadow-lg leading-tight">{selectedItem.name}</h3>
                 {selectedItem.neighborhood && (
                   <p className="text-sm text-white/80 mt-1 flex items-center gap-1">
-                    <MapPin className="w-3.5 h-3.5" />{selectedItem.neighborhood}, {trip.destination}
+                    <MapPin className="w-3.5 h-3.5" />{selectedItem.neighborhood}, {focusCity}
                   </p>
                 )}
               </div>
@@ -1364,7 +1411,7 @@ export default function TripDetail() {
               {/* Action Buttons */}
               <div className="space-y-2">
                 <a
-                  href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(selectedItem.name + ', ' + trip.destination + ', ' + trip.country)}`}
+                  href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(selectedItem.name + ', ' + focusCity + ', ' + focusCountry)}`}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="flex items-center justify-center gap-2 w-full py-3 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-xl transition-colors shadow-sm"
@@ -1373,7 +1420,7 @@ export default function TripDetail() {
                   Abrir no Google Maps
                 </a>
                 <a
-                  href={`https://www.google.com/search?q=${encodeURIComponent(selectedItem.name + ' ' + trip.destination + ' ' + trip.country)}&tbm=isch`}
+                  href={`https://www.google.com/search?q=${encodeURIComponent(selectedItem.name + ' ' + focusCity + ' ' + focusCountry)}&tbm=isch`}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="flex items-center justify-center gap-2 w-full py-3 bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-300 text-sm font-medium rounded-xl transition-colors"
@@ -1382,7 +1429,7 @@ export default function TripDetail() {
                   Ver mais fotos no Google
                 </a>
                 <a
-                  href={`https://www.google.com/search?q=${encodeURIComponent(selectedItem.name + ' ' + trip.destination)}`}
+                  href={`https://www.google.com/search?q=${encodeURIComponent(selectedItem.name + ' ' + focusCity)}`}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="flex items-center justify-center gap-2 w-full py-3 bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-300 text-sm font-medium rounded-xl transition-colors"

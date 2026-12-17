@@ -1,7 +1,14 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { api } from '../api';
+import PlacePhoto from '../components/PlacePhoto';
+import DreamButton from '../components/DreamButton';
+import Flag from '../components/Flag';
+import { countryCode } from '../lib/countries';
+import { EXPLORE_SUGGESTIONS } from '../lib/exploreSuggestions';
+import Autocomplete from '../components/Autocomplete';
 import {
-  Globe2,
+  Compass,
   Search,
   Loader2,
   Star,
@@ -16,138 +23,9 @@ import {
   Trash2,
   Clock,
   X,
-  Camera,
-  Compass,
 } from 'lucide-react';
 
-const wikiCache = new Map();
-
-const BAD_IMAGE = /(map|locator|flag|coat|logo|seal|emblem|icon|svg|wappen|karte|plan_|_plan|location|district|orthographic|globe|wikidata|diagram|chart)/i;
-
-// Fotos reais do Wikimedia Commons (só JPG, sem mapas/logos). Procura por
-// termos em inglês — o que dá fotografias geográficas reais e relevantes.
-async function fetchCommonsPhoto(query) {
-  try {
-    const r = await fetch(
-      `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
-        query
-      )}&gsrnamespace=6&gsrlimit=12&prop=imageinfo&iiprop=url|mime&iiurlwidth=640&format=json&origin=*`
-    );
-    const d = await r.json();
-    const pages = d?.query?.pages;
-    if (!pages) return null;
-    const sorted = Object.values(pages).sort((a, b) => (a.index || 999) - (b.index || 999));
-    for (const p of sorted) {
-      const info = p?.imageinfo?.[0];
-      if (!info) continue;
-      const url = info.thumburl || info.url;
-      if (info.mime === 'image/jpeg' && url && !BAD_IMAGE.test(p.title || '') && !BAD_IMAGE.test(url)) {
-        return url;
-      }
-    }
-  } catch {}
-  return null;
-}
-
-async function fetchWikiImage(spot, country) {
-  const q = spot.image_query || `${spot.name} ${country}`;
-  const cacheKey = `${q}|${country}`;
-  if (wikiCache.has(cacheKey)) return wikiCache.get(cacheKey);
-
-  let src = await fetchCommonsPhoto(q);
-  // Reforça com o país se a primeira tentativa falhar.
-  if (!src && !q.toLowerCase().includes(country.toLowerCase())) {
-    src = await fetchCommonsPhoto(`${q} ${country}`);
-  }
-
-  wikiCache.set(cacheKey, src || null);
-  return src || null;
-}
-
-function SpotImage({ spot, country }) {
-  const [src, setSrc] = useState(undefined); // undefined=loading, null=none
-
-  useEffect(() => {
-    let alive = true;
-    setSrc(undefined);
-    fetchWikiImage(spot, country).then((url) => {
-      if (alive) setSrc(url);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [spot.image_query, spot.name, country]);
-
-  if (src === undefined) {
-    return (
-      <div className="h-40 w-full bg-slate-100 dark:bg-slate-700 flex items-center justify-center">
-        <Loader2 className="w-5 h-5 text-slate-400 animate-spin" />
-      </div>
-    );
-  }
-  if (!src) {
-    return (
-      <div className="h-40 w-full bg-slate-100 dark:bg-slate-700 flex items-center justify-center">
-        <Camera className="w-7 h-7 text-slate-300 dark:text-slate-500" />
-      </div>
-    );
-  }
-  return <img src={src} alt={spot.name} loading="lazy" className="h-40 w-full object-cover" />;
-}
-
-function AttractionCard({ spot, country }) {
-  const rating = Number(spot.rating);
-  return (
-    <div className="rounded-2xl overflow-hidden border border-slate-100 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-sm flex flex-col">
-      <div className="relative">
-        <SpotImage spot={spot} country={country} />
-        {!Number.isNaN(rating) && (
-          <span
-            className={`absolute top-2 right-2 inline-flex items-center gap-1 text-xs font-bold px-2 py-1 rounded-lg shadow-sm ${ratingClasses(rating)}`}
-          >
-            <Star className="w-3 h-3 fill-current" />
-            {rating.toFixed(1)}
-          </span>
-        )}
-      </div>
-      <div className="p-4 flex flex-col flex-1">
-        <div className="flex items-start justify-between gap-2">
-          <h4 className="font-semibold text-slate-900 dark:text-white leading-tight">{spot.name}</h4>
-        </div>
-        {spot.city && (
-          <p className="text-xs text-slate-400 dark:text-slate-500 flex items-center gap-1 mt-0.5">
-            <MapPin className="w-3 h-3" />
-            {spot.city}
-          </p>
-        )}
-        {spot.description && (
-          <p className="text-sm text-slate-600 dark:text-slate-300 mt-2">{spot.description}</p>
-        )}
-        {spot.category && (
-          <span className="mt-3 self-start text-xs px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-400 capitalize">
-            {spot.category}
-          </span>
-        )}
-      </div>
-    </div>
-  );
-}
-
-const COUNTRIES = [
-  'Montenegro', 'Croácia', 'Grécia', 'Itália', 'Espanha', 'Portugal', 'França',
-  'Alemanha', 'Países Baixos', 'Bélgica', 'Suíça', 'Áustria', 'Eslovénia',
-  'Bósnia e Herzegovina', 'Sérvia', 'Albânia', 'Macedónia do Norte', 'Hungria',
-  'República Checa', 'Polónia', 'Eslováquia', 'Roménia', 'Bulgária', 'Reino Unido',
-  'Irlanda', 'Dinamarca', 'Suécia', 'Noruega', 'Finlândia', 'Islândia', 'Estónia',
-  'Letónia', 'Lituânia', 'Turquia', 'Chipre', 'Malta', 'Marrocos', 'Egito',
-  'Tunísia', 'Japão', 'Tailândia', 'Vietname', 'Indonésia', 'Filipinas',
-  'Singapura', 'Malásia', 'Índia', 'China', 'Coreia do Sul',
-  'Emirados Árabes Unidos', 'Jordânia', 'Estados Unidos', 'Canadá', 'México',
-  'Brasil', 'Argentina', 'Chile', 'Peru', 'Colômbia', 'Costa Rica', 'Cuba',
-  'Austrália', 'Nova Zelândia', 'África do Sul', 'Quénia', 'Tanzânia', 'Cabo Verde',
-];
-
-const QUICK = ['Montenegro', 'Croácia', 'Grécia', 'Japão', 'Marrocos', 'Itália'];
+const QUICK = ['Lapland', 'Dolomitas', 'Açores', 'Patagónia', 'Montenegro', 'Japão'];
 
 function ratingClasses(r) {
   if (r >= 8.5) return 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400';
@@ -165,6 +43,80 @@ function formatDate(iso) {
   }
 }
 
+// Os guias antigos guardavam as zonas em "cities"; os novos usam "areas".
+function guideAreas(data) {
+  const list = Array.isArray(data?.areas) ? data.areas : data?.cities;
+  return Array.isArray(list) ? list : [];
+}
+
+function AttractionCard({ spot, place }) {
+  const rating = Number(spot.rating);
+  return (
+    <div className="rounded-2xl overflow-hidden border border-slate-100 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-sm flex flex-col">
+      <div className="relative">
+        <PlacePhoto
+          query={spot.image_query || `${spot.name} ${place}`}
+          context={place}
+          alt={spot.name}
+          className="h-40 w-full"
+        />
+        {!Number.isNaN(rating) && (
+          <span
+            className={`absolute top-2 right-2 inline-flex items-center gap-1 text-xs font-bold px-2 py-1 rounded-lg shadow-sm ${ratingClasses(rating)}`}
+          >
+            <Star className="w-3 h-3 fill-current" />
+            {rating.toFixed(1)}
+          </span>
+        )}
+      </div>
+      <div className="p-4 flex flex-col flex-1">
+        <h4 className="font-semibold text-slate-900 dark:text-white leading-tight">{spot.name}</h4>
+        {spot.area && (
+          <p className="text-xs text-slate-400 dark:text-slate-500 flex items-center gap-1 mt-0.5">
+            <MapPin className="w-3 h-3" />
+            {spot.area}
+          </p>
+        )}
+        {spot.description && (
+          <p className="text-sm text-slate-600 dark:text-slate-300 mt-2">{spot.description}</p>
+        )}
+        <div className="flex items-center gap-2 mt-3 flex-wrap">
+          {spot.category && (
+            <span className="text-xs px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-400 capitalize">
+              {spot.category}
+            </span>
+          )}
+          <DreamButton
+            className="ml-auto"
+            place={{
+              name: spot.name,
+              region: place,
+              kind: 'spot',
+              image_query: spot.image_query || null,
+            }}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function FilterChip({ label, count, active, onClick }) {
+  return (
+    <button
+      onClick={onClick}
+      className={`text-xs px-3 py-1.5 rounded-full transition-colors flex items-center gap-1.5 ${
+        active
+          ? 'bg-brand-600 text-white'
+          : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-brand-50 hover:text-brand-700 dark:hover:bg-brand-900/30 dark:hover:text-brand-400'
+      }`}
+    >
+      {label}
+      <span className={active ? 'text-white/70' : 'text-slate-400 dark:text-slate-500'}>{count}</span>
+    </button>
+  );
+}
+
 function Stat({ icon: Icon, label, value }) {
   if (!value) return null;
   return (
@@ -178,30 +130,29 @@ function Stat({ icon: Icon, label, value }) {
   );
 }
 
-export default function Countries() {
+export default function Explore() {
+  const [searchParams, setSearchParams] = useSearchParams();
   const [query, setQuery] = useState('');
-  const [guide, setGuide] = useState(null); // { id, country, created_at, data }
+  const [guide, setGuide] = useState(null); // { id, place, kind, region, created_at, data }
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [current, setCurrent] = useState('');
 
   const [saved, setSaved] = useState([]);
   const [deletingId, setDeletingId] = useState(null);
+  const [areaFilter, setAreaFilter] = useState(null); // zona escolhida nas atrações
+  const pending = useRef(searchParams.get('place') || '');
 
-  useEffect(() => {
-    api.get('/ai/country/guides').then(setSaved).catch(() => {});
-  }, []);
-
-  const explore = async (countryArg) => {
-    const country = (countryArg ?? query).trim();
-    if (!country || loading) return;
-    setQuery(country);
-    setCurrent(country);
+  const explore = async (placeArg) => {
+    const place = (placeArg ?? query).trim();
+    if (!place || loading) return;
+    setQuery(place);
+    setCurrent(place);
     setLoading(true);
     setError(null);
     setGuide(null);
     try {
-      const res = await api.post('/ai/country', { country });
+      const res = await api.post('/ai/place', { place });
       setGuide(res);
       setSaved((prev) => [res, ...prev.filter((g) => g.id !== res.id)]);
     } catch (e) {
@@ -213,17 +164,44 @@ export default function Countries() {
 
   const openSaved = (g) => {
     setGuide(g);
-    setCurrent(g.country);
-    setQuery(g.country);
+    setCurrent(g.place);
+    setQuery(g.place);
     setError(null);
     setLoading(false);
   };
+
+  // Sem isto, o filtro de uma zona de Berlim ficava activo ao abrir o guia de
+  // Roma e a lista aparecia vazia.
+  useEffect(() => {
+    setAreaFilter(null);
+  }, [guide?.id]);
+
+  // Vindo dos Guardados (?place=…): reaproveita o guia já gerado se existir,
+  // senão gera um novo — sem gastar uma chamada à IA à toa.
+  useEffect(() => {
+    api
+      .get('/ai/place/guides')
+      .then((guides) => {
+        setSaved(guides);
+        const wanted = pending.current;
+        if (!wanted) return;
+        pending.current = '';
+        setSearchParams({}, { replace: true });
+        const match = guides.find(
+          (g) => (g.place || '').toLowerCase() === wanted.toLowerCase()
+        );
+        if (match) openSaved(match);
+        else explore(wanted);
+      })
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const remove = async (id, e) => {
     e?.stopPropagation();
     setDeletingId(id);
     try {
-      await api.delete(`/ai/country/guides/${id}`);
+      await api.delete(`/ai/place/guides/${id}`);
       setSaved((prev) => prev.filter((g) => g.id !== id));
       if (guide?.id === id) setGuide(null);
     } catch {
@@ -233,31 +211,47 @@ export default function Countries() {
     }
   };
 
+  // Os guias já gerados aparecem primeiro: abrem sem gastar uma chamada à IA.
+  const suggestions = useMemo(
+    () => [...saved.map((g) => ({ label: g.place, sub: 'guia guardado', subSearch: false, terms: g.region || '', guide: g })), ...EXPLORE_SUGGESTIONS],
+    [saved]
+  );
+
   const data = guide?.data || null;
-  const cities = (Array.isArray(data?.cities) ? data.cities : [])
+  const areas = guideAreas(data)
     .slice()
     .sort((a, b) => (Number(b.rating) || 0) - (Number(a.rating) || 0));
   const funFacts = Array.isArray(data?.fun_facts) ? data.fun_facts : [];
-  const attractions = cities
-    .flatMap((c) =>
-      (Array.isArray(c.spots) ? c.spots : []).map((s) => ({ ...s, city: c.name }))
-    )
+  const attractions = areas
+    .flatMap((a) => (Array.isArray(a.spots) ? a.spots : []).map((s) => ({ ...s, area: a.name })))
     .sort((a, b) => (Number(b.rating) || 0) - (Number(a.rating) || 0));
-  const guideCountry = data?.country || current;
+  // Numa cidade grande saem 40+ atrações de uma vez; os chips deixam ver só as
+  // de uma zona sem perder a ordenação por nota.
+  const areaCounts = areas
+    .map((a) => ({ name: a.name, count: (Array.isArray(a.spots) ? a.spots : []).length }))
+    .filter((a) => a.name && a.count > 0);
+  const shownAttractions = areaFilter
+    ? attractions.filter((s) => s.area === areaFilter)
+    : attractions;
+  const placeName = data?.place || data?.country || guide?.place || current;
+  const placeRegion = data?.region || guide?.region || '';
+  const placeKind = data?.kind || guide?.kind || '';
+  // Bandeira só quando o sítio explorado é (ou pertence a) um país conhecido.
+  const flagCountry = [data?.country, placeName, placeRegion].find((c) => countryCode(c)) || null;
   const rd = data?.recommended_days;
   const idealDays = rd && typeof rd === 'object' ? (rd.ideal ?? rd.max ?? rd.min) : rd;
   const rangeText =
-    rd && typeof rd === 'object' && rd.min && rd.max ? `${rd.min}–${rd.max} dias no total` : null;
+    rd && typeof rd === 'object' && rd.min && rd.max ? `${rd.min} a ${rd.max} dias no total` : null;
 
   return (
     <div className="max-w-5xl mx-auto">
       <div className="mb-8">
         <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white flex items-center gap-3">
-          <Globe2 className="w-7 h-7 text-brand-600 dark:text-brand-400" />
-          Explorar Países
+          <Compass className="w-7 h-7 text-brand-600 dark:text-brand-400" />
+          Explorar
         </h1>
         <p className="text-slate-500 dark:text-slate-400 mt-1">
-          Escolhe um país e a IA diz-te quantos dias vale a pena, que cidades visitar e o que ver em cada uma.
+          Quantos dias precisas, que zonas visitar e o que ver em cada uma.
         </p>
       </div>
 
@@ -265,20 +259,17 @@ export default function Countries() {
       <div className="card mb-6">
         <div className="flex flex-col sm:flex-row gap-3">
           <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              list="countries-list"
+            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 z-10 pointer-events-none" />
+            <Autocomplete
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && explore()}
-              placeholder="Ex: Montenegro"
+              onChange={setQuery}
+              onPick={(s) => (s.guide ? openSaved(s.guide) : explore(s.label))}
+              onSubmit={(v) => v.trim() && explore(v)}
+              suggestions={suggestions}
+              hideExact={false}
+              placeholder="Ex: Escócia, Lapland, Dolomitas, Montenegro…"
               className="input pl-10"
             />
-            <datalist id="countries-list">
-              {COUNTRIES.map((c) => (
-                <option key={c} value={c} />
-              ))}
-            </datalist>
           </div>
           <button
             onClick={() => explore()}
@@ -322,7 +313,7 @@ export default function Countries() {
                     : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600'
                 }`}
               >
-                <span className="font-medium">{g.country}</span>
+                <span className="font-medium">{g.place}</span>
                 <span className="text-xs text-slate-400 dark:text-slate-500">{formatDate(g.created_at)}</span>
                 <span
                   onClick={(e) => remove(g.id, e)}
@@ -364,8 +355,10 @@ export default function Countries() {
       {/* Empty */}
       {!loading && !error && !guide && (
         <div className="card flex flex-col items-center justify-center py-16 text-center">
-          <Globe2 className="w-12 h-12 text-slate-300 dark:text-slate-600 mb-3" />
-          <p className="text-slate-500 dark:text-slate-400">Escreve ou escolhe um país para começar a explorar.</p>
+          <Compass className="w-12 h-12 text-slate-300 dark:text-slate-600 mb-3" />
+          <p className="text-slate-500 dark:text-slate-400">
+            Escreve um país, região, ilha ou cidade.
+          </p>
         </div>
       )}
 
@@ -373,23 +366,54 @@ export default function Countries() {
       {!loading && guide && data && (
         <div className="space-y-6">
           {/* Overview */}
-          <div className="card">
-            <div className="flex items-center gap-3 mb-2">
-              <h2 className="text-xl font-bold text-slate-900 dark:text-white">{data.country || current}</h2>
+          <div className="card overflow-hidden">
+            <div className="relative -mx-6 -mt-6 mb-5">
+              <PlacePhoto
+                query={placeName}
+                context={placeRegion || data?.country || ''}
+                alt={placeName}
+                className="h-44 sm:h-56 w-full"
+              />
+              {flagCountry && (
+                <Flag country={flagCountry} className="absolute bottom-3 left-3 w-10 h-7" />
+              )}
+            </div>
+            <div className="flex items-center gap-3 mb-2 flex-wrap">
+              <h2 className="text-xl font-bold text-slate-900 dark:text-white">{placeName}</h2>
+              {placeKind && (
+                <span className="text-xs px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-400 capitalize">
+                  {placeKind}
+                </span>
+              )}
               {idealDays && (
                 <span className="inline-flex items-center gap-1.5 text-sm font-semibold px-3 py-1 rounded-full bg-brand-100 text-brand-700 dark:bg-brand-900/30 dark:text-brand-400">
                   <CalendarDays className="w-4 h-4" />
                   {idealDays} dias ideais
                 </span>
               )}
-              <button
-                onClick={() => setGuide(null)}
-                title="Fechar"
-                className="ml-auto shrink-0 p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:text-slate-200 dark:hover:bg-slate-700 transition-colors"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="ml-auto flex items-center gap-2">
+                <DreamButton
+                  place={{
+                    name: placeName,
+                    region: placeRegion || null,
+                    kind: placeKind || null,
+                  }}
+                />
+                <button
+                  onClick={() => setGuide(null)}
+                  title="Fechar"
+                  className="shrink-0 p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:text-slate-200 dark:hover:bg-slate-700 transition-colors"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
+            {placeRegion && (
+              <p className="text-xs text-slate-400 dark:text-slate-500 flex items-center gap-1 mb-2">
+                <MapPin className="w-3 h-3" />
+                {placeRegion}
+              </p>
+            )}
             {rangeText && <p className="text-xs text-slate-400 dark:text-slate-500 mb-3">{rangeText}</p>}
             {data.summary && <p className="text-slate-600 dark:text-slate-300 leading-relaxed">{data.summary}</p>}
 
@@ -426,31 +450,60 @@ export default function Countries() {
                 <Compass className="w-5 h-5 text-brand-500" />
                 Atrações a não perder
                 <span className="text-sm font-normal text-slate-400 dark:text-slate-500">
-                  {attractions.length}
+                  {areaFilter ? `${shownAttractions.length} de ${attractions.length}` : attractions.length}
                 </span>
               </h3>
+
+              {areaCounts.length > 1 && (
+                <div className="flex flex-wrap gap-2 mb-4">
+                  <FilterChip
+                    label="Todas"
+                    count={attractions.length}
+                    active={!areaFilter}
+                    onClick={() => setAreaFilter(null)}
+                  />
+                  {areaCounts.map((a) => (
+                    <FilterChip
+                      key={a.name}
+                      label={a.name}
+                      count={a.count}
+                      active={areaFilter === a.name}
+                      onClick={() => setAreaFilter(areaFilter === a.name ? null : a.name)}
+                    />
+                  ))}
+                </div>
+              )}
+
               <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {attractions.map((spot, i) => (
-                  <AttractionCard key={`${spot.city}-${spot.name}-${i}`} spot={spot} country={guideCountry} />
+                {shownAttractions.map((spot, i) => (
+                  <AttractionCard key={`${spot.area}-${spot.name}-${i}`} spot={spot} place={placeName} />
                 ))}
               </div>
             </div>
           )}
 
-          {/* Cities */}
-          {cities.length > 0 && (
+          {/* Zonas */}
+          {areas.length > 0 && (
             <div>
               <h3 className="font-semibold text-slate-900 dark:text-white flex items-center gap-2 mb-3">
                 <MapPin className="w-5 h-5 text-brand-500" />
-                Cidades que valem a pena
+                Zonas que valem a pena
               </h3>
               <div className="grid sm:grid-cols-2 gap-4">
-                {cities.map((city, i) => {
-                  const rating = Number(city.rating);
+                {areas.map((area, i) => {
+                  const rating = Number(area.rating);
                   return (
-                    <div key={i} className="card flex flex-col">
+                    <div key={i} className="card flex flex-col overflow-hidden">
+                      <div className="-mx-6 -mt-6 mb-4">
+                        <PlacePhoto
+                          query={area.image_query || area.name}
+                          context={placeName}
+                          alt={area.name}
+                          className="h-36 w-full"
+                        />
+                      </div>
                       <div className="flex items-start justify-between gap-3 mb-1">
-                        <h4 className="font-semibold text-slate-900 dark:text-white">{city.name}</h4>
+                        <h4 className="font-semibold text-slate-900 dark:text-white">{area.name}</h4>
                         {!Number.isNaN(rating) && (
                           <span
                             className={`inline-flex items-center gap-1 text-sm font-bold px-2.5 py-1 rounded-lg shrink-0 ${ratingClasses(rating)}`}
@@ -461,20 +514,25 @@ export default function Countries() {
                         )}
                       </div>
 
-                      {city.suggested_days && (
+                      {area.suggested_days && (
                         <p className="text-xs text-slate-400 dark:text-slate-500 flex items-center gap-1 mb-2">
                           <CalendarDays className="w-3.5 h-3.5" />
-                          {city.suggested_days} {city.suggested_days === 1 ? 'dia' : 'dias'}
+                          {area.suggested_days} {area.suggested_days === 1 ? 'dia' : 'dias'}
                         </p>
                       )}
 
-                      {city.why && (
-                        <p className="text-sm text-slate-600 dark:text-slate-300 mb-3">{city.why}</p>
+                      {area.why && (
+                        <p className="text-sm text-slate-600 dark:text-slate-300 mb-3">{area.why}</p>
                       )}
 
-                      {Array.isArray(city.spots) && city.spots.length > 0 && (
+                      <DreamButton
+                        className="self-start mb-3"
+                        place={{ name: area.name, region: placeName, kind: 'zona' }}
+                      />
+
+                      {Array.isArray(area.spots) && area.spots.length > 0 && (
                         <ul className="space-y-2 mt-auto pt-3 border-t border-slate-100 dark:border-slate-700">
-                          {city.spots.map((spot, j) => {
+                          {area.spots.map((spot, j) => {
                             const sr = Number(spot.rating);
                             return (
                               <li key={j} className="flex items-start gap-2">

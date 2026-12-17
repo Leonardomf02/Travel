@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { api } from '../api';
 import { useAuth } from '../context/AuthContext';
 import AirportPicker from '../components/AirportPicker';
+import SuggestionSettings from '../components/SuggestionSettings';
 import { User as UserIcon, GraduationCap, Wallet, Loader2, Check, BellRing, Plane, Mail } from 'lucide-react';
 
 const BUDGETS = [
@@ -11,11 +12,12 @@ const BUDGETS = [
 ];
 
 export default function Profile() {
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const [form, setForm] = useState({
     is_student: false,
     age: '',
     budget_level: '',
+    gender: '',
   });
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -31,9 +33,18 @@ export default function Profile() {
         is_student: !!user.is_student,
         age: user.age ?? '',
         budget_level: user.budget_level ?? '',
+        gender: user.gender ?? '',
       });
     }
   }, [user]);
+
+  // Vindo do Dashboard ("Escolher quando queres viajar"): salta para a secção.
+  useEffect(() => {
+    const id = window.location.hash.slice(1);
+    if (!id) return;
+    const t = setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' }), 300);
+    return () => clearTimeout(t);
+  }, []);
 
   useEffect(() => {
     api.get('/flights/airports').then(setAirports).catch(() => {});
@@ -48,7 +59,9 @@ export default function Profile() {
         is_student: form.is_student,
         age: form.age === '' ? null : parseInt(form.age, 10),
         budget_level: form.budget_level || null,
+        gender: form.gender || null,
       });
+      await refreshUser();
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
     } finally {
@@ -77,7 +90,7 @@ export default function Profile() {
           Perfil de Viajante
         </h1>
         <p className="text-slate-500 dark:text-slate-400 mt-1">
-          Define o teu perfil para a IA ajustar preços, descontos e sugestões automaticamente.
+          Serve para a IA acertar nos preços, descontos e sugestões.
         </p>
       </div>
 
@@ -97,6 +110,26 @@ export default function Profile() {
             placeholder="Ex: 22"
             className="input max-w-[140px]"
           />
+        </div>
+
+        {/* Sexo */}
+        <div>
+          <label className="label">Sexo</label>
+          <div className="seg">
+            {[
+              ['m', 'Masculino'],
+              ['f', 'Feminino'],
+            ].map(([v, l]) => (
+              <button
+                key={v}
+                type="button"
+                onClick={() => setForm({ ...form, gender: v })}
+                className={`seg-btn ${form.gender === v ? 'seg-btn-active' : ''}`}
+              >
+                {l}
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* Estudante */}
@@ -161,6 +194,8 @@ export default function Profile() {
         </div>
       </div>
 
+      <SuggestionSettings />
+
       {/* Alertas de voos */}
       <div>
         <h2 className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
@@ -168,8 +203,8 @@ export default function Profile() {
           Alertas de voos
         </h2>
         <p className="text-slate-500 dark:text-slate-400 mt-1 text-sm">
-          A app vigia os preços a partir dos teus aeroportos-base e avisa-te quando aparece um
-          preço muito abaixo do habitual (excluindo países já visitados).
+          Avisa-te quando um voo dos teus aeroportos fica muito mais barato que o normal. Países
+          onde já foste não contam.
         </p>
       </div>
 

@@ -54,19 +54,20 @@ export default function MonthPicker({ selectedMonths, onChange }) {
         return (
           <button
             key={key}
+            type="button"
             onClick={() => toggle(key)}
             className={`relative px-3 py-2.5 rounded-xl text-sm font-medium transition-all ${
               active
-                ? 'bg-brand-600 text-white shadow-sm'
-                : 'bg-slate-50 dark:bg-slate-700/50 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700'
+                ? 'bg-brand-700 text-white shadow-soft'
+                : 'bg-ink/[0.04] text-ink/60 hover:bg-ink/[0.09] hover:text-ink dark:bg-white/[0.06] dark:text-slate-400 dark:hover:bg-white/[0.11] dark:hover:text-slate-200'
             }`}
           >
             <div>{MONTHS_PT[month].slice(0, 3)}</div>
-            <div className={`text-[10px] ${active ? 'text-brand-200' : 'text-slate-400 dark:text-slate-500'}`}>
+            <div className={`text-[10px] ${active ? 'text-white/60' : 'text-ink/35 dark:text-slate-600'}`}>
               {year}
             </div>
             {isCurrentMonth && (
-              <span className={`absolute top-1 right-1.5 w-1.5 h-1.5 rounded-full ${active ? 'bg-white' : 'bg-brand-500'}`} />
+              <span className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${active ? 'bg-white' : 'bg-brand-600'}`} />
             )}
           </button>
         );

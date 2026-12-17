@@ -1,14 +1,19 @@
 import asyncio
 import json
 import logging
-import uuid
-from datetime import date as date_type, timedelta
+import os
+import re
+import tempfile
+import unicodedata
+from datetime import datetime, timedelta
+from difflib import SequenceMatcher
 
-import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+import ai_engine
+from ai_engine import AIRateLimit
 from auth import get_current_user
 from database import get_db
 import models
@@ -16,18 +21,15 @@ import models
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 if not any(isinstance(h, logging.FileHandler) and getattr(h, "baseFilename", "").endswith("travel-ai.log") for h in logger.handlers):
-    _fh = logging.FileHandler("/tmp/travel-ai.log")
+    _fh = logging.FileHandler(os.path.join(tempfile.gettempdir(), "travel-ai.log"))
     _fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
     logger.addHandler(_fh)
-
-# Serialize all IAEdu calls — concurrent requests trigger 429 quickly.
-_ai_lock = asyncio.Lock()
+    # Quem respondeu (ou não) fica no mesmo ficheiro que o resto: à pergunta
+    # "porque é que a IA não funcionou" responde-se num sítio só.
+    ai_engine.logger.setLevel(logging.INFO)
+    ai_engine.logger.addHandler(_fh)
 
 router = APIRouter(prefix="/api/ai", tags=["ai"])
-
-AI_ENDPOINT = "https://api.iaedu.pt/agent-chat//api/v1/agent/cmamvd3n40000c801qeacoad2/stream"
-AI_API_KEY = "sk-usr-bigp0691owattw2ia0z3wdzgw46mbsb6w0z"
-AI_CHANNEL_ID = "cmnauzuoxjik3hv01gjna24hw"
 
 
 class SuggestionsRequest(BaseModel):
@@ -119,67 +121,52 @@ def _build_more_prompt(destination: str, country: str, nights: int, existing_att
     )
 
 
-class AIRateLimit(Exception):
-    pass
+RATE_LIMIT_MSG = "A IA está com rate limit. Espera ~30 segundos e tenta de novo."
+SEM_IA_MSG = (
+    "Nenhum motor de IA respondeu (agente principal, reserva e modelo local). "
+    "Vê o estado em /api/ai/status."
+)
 
 
-async def _call_ai(message: str, timeout: float = 120.0) -> str:
-    thread_id = str(uuid.uuid4()).replace("-", "")[:20]
+SEM_IA_ITINERARIO_MSG = (
+    "Os agentes de IA não responderam (rate limit ou fora de serviço). O plano de "
+    "viagem não é gerado pelo modelo local. Espera uns minutos e tenta de novo."
+)
 
-    async with _ai_lock:
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            data = {
-                "channel_id": AI_CHANNEL_ID,
-                "thread_id": thread_id,
-                "user_info": "{}",
-                "message": message,
-            }
-            response = await client.post(
-                AI_ENDPOINT,
-                data=data,
-                headers={"x-api-key": AI_API_KEY},
-            )
-
-        if response.status_code != 200:
-            raise HTTPException(
-                status_code=502,
-                detail=f"AI service error: {response.status_code}",
-            )
-
-        body = response.text
-        # The stream itself may carry a `type=error` event (e.g. rate limit) with HTTP 200.
-        if '"type": "error"' in body or '"type":"error"' in body:
-            for line in body.split("\n"):
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    obj = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if obj.get("type") == "error":
-                    content = obj.get("content", "")
-                    logger.warning(f"AI stream error event: {content}")
-                    if "rate limit" in content.lower() or "429" in content:
-                        raise AIRateLimit(content)
-                    raise HTTPException(status_code=502, detail=f"AI stream error: {content}")
-        return body
+# O itinerário é a única tarefa com restrições em cadeia: N sítios, N dias, e uma
+# lista de sítios que o utilizador pediu à mão. O modelo local (9B) não as segura
+# — devolveu planos que punham restaurantes de Berlim em Hamburgo e ignoravam por
+# completo os sítios pedidos, com um resumo a garantir que os tinha incluído.
+# Dizer que a IA está indisponível é mais honesto do que entregar isso.
+ITINERARY_ALLOW_LOCAL = False
 
 
-def _extract_token_text(raw: str) -> str:
-    """Concatenate all `type=token` content chunks from the streaming response."""
-    parts = []
-    for line in raw.split("\n"):
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            obj = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if obj.get("type") == "token":
-            parts.append(obj.get("content", ""))
-    return "".join(parts).replace("```json", "").replace("```", "").strip()
+async def _call_ai(message: str, timeout: float = 180.0, *, allow_local: bool = True) -> str:
+    """Texto da resposta da IA, vindo do primeiro dos motores que responder.
+
+    A cascata (agente principal → reserva → modelo local) vive no `ai_engine`;
+    aqui só se limpa o texto para o parser de JSON. `allow_local=False` corta o
+    último degrau para tarefas onde uma resposta fraca é pior do que nenhuma.
+    """
+    return _clean_text(
+        await ai_engine.ask(message, timeout=timeout, allow_local=allow_local)
+    )
+
+
+def _clean_text(text: str) -> str:
+    """Tira cercas de markdown que os modelos teimam em pôr à volta do JSON."""
+    return _human((text or "").replace("```json", "").replace("```", "").strip())
+
+
+def _human(text: str) -> str:
+    """Tira os travessões (—) que denunciam texto escrito por IA. Só mexe dentro
+    do texto, nunca na estrutura do JSON. Também se aplica ao que já está
+    guardado, ao ler."""
+    if not text:
+        return text
+    text = re.sub(r"\s+—\s+", ", ", text)
+    text = re.sub(r"(\d)\s*–\s*(\d)", r"\1 a \2", text)
+    return text.replace("—", ", ").replace(" – ", ", ")
 
 
 def _repair_truncated_json(text: str):
@@ -190,6 +177,12 @@ def _repair_truncated_json(text: str):
     in value position, closed }/], or terminated primitive) and before every
     `,`. If the input doesn't parse as-is, truncate to the last safe point,
     drop a trailing comma, and append the missing closers.
+
+    Cada ponto seguro guarda a pilha DAQUELE ponto. Usar a pilha do fim do texto
+    fechava containers abertos depois do corte: uma resposta cortada a meio de
+    um item novo (`...}, {"type": "activ`) ganhava um `}` a mais e não abria —
+    e como os itinerários longos truncam quase sempre assim, o pedido acabava
+    em 502 depois de minutos à espera.
     """
     text = text.strip()
     if not text or text[0] != "{":
@@ -209,6 +202,12 @@ def _repair_truncated_json(text: str):
     esc = False
     awaiting_value = False
     safe = None  # length of usable prefix
+    safe_stack: list[str] = []  # containers abertos NESSE ponto
+
+    def marca(pos: int) -> None:
+        nonlocal safe, safe_stack
+        safe = pos
+        safe_stack = list(stack)
 
     n = len(text)
     i = 0
@@ -228,7 +227,7 @@ def _repair_truncated_json(text: str):
                 # If this was a value (we were awaiting one), mark safe.
                 if awaiting_value:
                     awaiting_value = False
-                    safe = i + 1
+                    marca(i + 1)
             i += 1
             continue
         if ch == '"':
@@ -249,7 +248,7 @@ def _repair_truncated_json(text: str):
             if stack:
                 stack.pop()
             awaiting_value = False
-            safe = i + 1
+            marca(i + 1)
             if not stack:
                 # Root closed — try parsing the prefix.
                 try:
@@ -264,7 +263,7 @@ def _repair_truncated_json(text: str):
             continue
         if ch == ",":
             # Position immediately before the comma is safe.
-            safe = i
+            marca(i)
             awaiting_value = (stack and stack[-1] == "[")
             i += 1
             continue
@@ -277,7 +276,11 @@ def _repair_truncated_json(text: str):
             try:
                 json.loads(primitive)
                 awaiting_value = False
-                safe = j
+                # Só é seguro se veio um `,`/`}`/`]` a seguir. Um número colado
+                # ao fim do texto pode estar cortado — aceitar "12" quando o
+                # preço era 125 é pior do que perder o item.
+                if j < n:
+                    marca(j)
             except json.JSONDecodeError:
                 pass
             i = j
@@ -292,7 +295,7 @@ def _repair_truncated_json(text: str):
     while prefix.endswith(","):
         prefix = prefix[:-1].rstrip()
 
-    closers = "".join("}" if c == "{" else "]" for c in reversed(stack))
+    closers = "".join("}" if c == "{" else "]" for c in reversed(safe_stack))
     candidate = prefix + closers
     try:
         return json.loads(candidate)
@@ -301,9 +304,8 @@ def _repair_truncated_json(text: str):
         return None
 
 
-def _parse_ai_response(raw: str):
-    """Return list of repaired JSON candidates from the AI stream."""
-    text = _extract_token_text(raw)
+def _parse_ai_response(text: str):
+    """Return list of repaired JSON candidates from the AI response text."""
     if not text:
         return []
     repaired = _repair_truncated_json(text)
@@ -625,61 +627,104 @@ def _fallback_suggestions(destination: str, country: str = "") -> dict:
 
 
 def _validate_suggestions(data: dict) -> bool:
-    """Check if the AI response has the expected structure."""
+    """A resposta tem alguma coisa aproveitável?
+
+    A régua é baixa de propósito. O pedido são 30 sítios e o JSON acaba em
+    `accommodation`, por isso uma resposta truncada — o normal no modelo local —
+    perde o alojamento e às vezes a comida toda. Exigir tudo mandava fora
+    atracções reais da cidade para responder com o texto genérico do fallback.
+    O que faltar completa-se em `_completa_suggestions`.
+    """
     if not isinstance(data, dict):
         return False
-    if "attractions" not in data or "food" not in data or "accommodation" not in data:
-        return False
-    attractions = data.get("attractions", {})
+    attractions = data.get("attractions")
+    tem_atraccoes = isinstance(attractions, dict) and bool(
+        attractions.get("free") or attractions.get("paid")
+    )
+    tem_comida = isinstance(data.get("food"), list) and bool(data["food"])
+    return tem_atraccoes or tem_comida
+
+
+def _completa_suggestions(parsed: dict, destination: str, country: str) -> dict:
+    """Preenche com o fallback as secções que a IA não chegou a escrever."""
+    fb = _fallback_suggestions(destination, country)
+
+    attractions = parsed.get("attractions")
     if not isinstance(attractions, dict):
-        return False
-    if "free" not in attractions or "paid" not in attractions:
-        return False
-    return True
+        attractions = {}
+    for tipo in ("free", "paid"):
+        if not attractions.get(tipo):
+            attractions[tipo] = fb["attractions"][tipo]
+    parsed["attractions"] = attractions
+
+    if not parsed.get("food"):
+        parsed["food"] = fb["food"]
+
+    acc = parsed.get("accommodation")
+    if not isinstance(acc, dict):
+        acc = {}
+    for tipo, default in fb["accommodation"].items():
+        atual = acc.get(tipo)
+        if not isinstance(atual, dict):
+            acc[tipo] = dict(default)
+        elif not isinstance(atual.get("avg_price"), (int, float)):
+            atual["avg_price"] = default["avg_price"]
+    parsed["accommodation"] = acc
+
+    return parsed
 
 
-class CountryRequest(BaseModel):
-    country: str
+@router.get("/status")
+def ai_status(current_user: models.User = Depends(get_current_user)):
+    """Quem está a responder às chamadas de IA. `degraded` = a app anda com a
+    rede de segurança (agente de reserva ou modelo local)."""
+    return ai_engine.status()
 
 
-def _serialize_guide(g: models.CountryGuide) -> dict:
+class PlaceRequest(BaseModel):
+    place: str
+
+
+def _serialize_guide(g: models.PlaceGuide) -> dict:
     try:
-        data = json.loads(g.data_json)
+        data = json.loads(_human(g.data_json))
     except (json.JSONDecodeError, TypeError):
         data = {}
     return {
         "id": g.id,
-        "country": g.country,
+        "place": g.name,
+        "kind": g.kind,
+        "region": g.region,
         "created_at": g.created_at.isoformat() if g.created_at else None,
         "data": data,
     }
 
 
-@router.get("/country/guides")
-def list_country_guides(
+@router.get("/place/guides")
+def list_place_guides(
     current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     guides = (
-        db.query(models.CountryGuide)
-        .filter(models.CountryGuide.user_id == current_user.id)
-        .order_by(models.CountryGuide.created_at.desc())
+        db.query(models.PlaceGuide)
+        .filter(models.PlaceGuide.user_id == current_user.id)
+        .order_by(models.PlaceGuide.created_at.desc())
         .all()
     )
     return [_serialize_guide(g) for g in guides]
 
 
-@router.delete("/country/guides/{guide_id}")
-def delete_country_guide(
+@router.delete("/place/guides/{guide_id}")
+def delete_place_guide(
     guide_id: int,
     current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     guide = (
-        db.query(models.CountryGuide)
+        db.query(models.PlaceGuide)
         .filter(
-            models.CountryGuide.id == guide_id,
-            models.CountryGuide.user_id == current_user.id,
+            models.PlaceGuide.id == guide_id,
+            models.PlaceGuide.user_id == current_user.id,
         )
         .first()
     )
@@ -690,35 +735,40 @@ def delete_country_guide(
     return {"ok": True}
 
 
-@router.post("/country")
-async def explore_country(
-    req: CountryRequest,
+@router.post("/place")
+async def explore_place(
+    req: PlaceRequest,
     current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Guia de exploração de um país gerado por IA: dias recomendados,
-    cidades com nota 0-10, spots, factos curiosos e info prática."""
-    country = (req.country or "").strip()
-    if not country:
-        raise HTTPException(status_code=400, detail="País em falta")
+    """Guia de exploração gerado por IA para qualquer sítio — país, região, ilha,
+    cidade ou zona natural (ex. Lapland): dias recomendados, zonas com nota 0-10,
+    spots, factos curiosos e info prática."""
+    place = (req.place or "").strip()
+    if not place:
+        raise HTTPException(status_code=400, detail="Sítio em falta")
 
     prompt = (
-        "És um especialista em viagens. Dá-me um guia de exploração para o país: "
-        + country
-        + ".\n\n"
+        "És um especialista em viagens. Dá-me um guia de exploração para este sítio: "
+        + place
+        + ".\n"
+        "Pode ser um país, uma região (ex. Lapland, Toscana, Patagónia), uma ilha, "
+        "uma cidade ou uma zona natural — identifica tu o que é e adapta o guia.\n\n"
         "Responde APENAS com JSON válido (sem texto antes ou depois, sem ```), "
         "com esta estrutura exacta:\n"
         "{\n"
-        '  "country": "<nome do país em português>",\n'
-        '  "summary": "<2-3 frases a resumir o país como destino>",\n'
+        '  "place": "<nome do sítio em português>",\n'
+        '  "kind": "<país|região|ilha|cidade|natureza>",\n'
+        '  "region": "<onde fica: país(es) ou zona a que pertence; se for um país, o continente>",\n'
+        '  "summary": "<2-3 frases a resumir o sítio como destino>",\n'
         '  "recommended_days": { "min": <int>, "ideal": <int>, "max": <int> },\n'
         '  "best_time": "<melhor altura do ano para visitar>",\n'
         '  "currency": "<moeda usada>",\n'
         '  "language": "<língua(s) principal(is)>",\n'
         '  "budget_tip": "<1 frase sobre o custo/orçamento típico>",\n'
-        '  "cities": [\n'
+        '  "areas": [\n'
         "    {\n"
-        '      "name": "<cidade ou zona>",\n'
+        '      "name": "<cidade, vila ou zona dentro do sítio>",\n'
         '      "rating": <número de 0 a 10 com 1 casa decimal>,\n'
         '      "suggested_days": <int>,\n'
         '      "why": "<1 frase: porque vale a pena>",\n'
@@ -729,22 +779,32 @@ async def explore_country(
         "}\n\n"
         "Regras:\n"
         "- Texto todo em português de Portugal.\n"
-        "- Inclui entre 4 e 8 cidades/zonas que valem mesmo a pena, ordenadas da maior nota para a menor.\n"
-        "- 3 a 6 spots por cidade, cada um com a sua própria nota (0-10), categoria e image_query em inglês.\n"
+        "- Escreve como uma pessoa normal: frases curtas e diretas, sem travessões (—) "
+        "nem frases feitas de brochura.\n"
+        "- Inclui entre 4 e 8 zonas que valem mesmo a pena, ordenadas da maior nota para a menor. "
+        "Se o sítio for uma cidade, as zonas são bairros ou áreas dessa cidade.\n"
+        "- 3 a 6 spots por zona, cada um com a sua própria nota (0-10), categoria e image_query em inglês.\n"
         "- O image_query deve ser o nome real e específico do local em inglês (o nome pelo qual é conhecido internacionalmente), para encontrar fotografias reais.\n"
-        "- 5 a 7 fun_facts interessantes e específicos do país.\n"
+        "- 5 a 7 fun_facts interessantes e específicos do sítio.\n"
         "- A nota (0-10) reflecte quanto vale a pena visitar; sê honesto e usa a escala toda.\n"
-        "- Usa apenas sítios reais; não inventes cidades nem spots.\n"
+        "- Usa apenas sítios reais; não inventes zonas nem spots.\n"
     )
 
-    raw = await _call_ai(prompt)
-    data = _repair_truncated_json(_extract_token_text(raw))
+    try:
+        text = await _call_ai(prompt)
+    except AIRateLimit:
+        raise HTTPException(status_code=429, detail=RATE_LIMIT_MSG)
+    if not text:
+        raise HTTPException(status_code=503, detail=SEM_IA_MSG)
+    data = _repair_truncated_json(text)
     if not isinstance(data, dict):
         raise HTTPException(status_code=502, detail="A IA devolveu uma resposta inválida")
 
-    guide = models.CountryGuide(
+    guide = models.PlaceGuide(
         user_id=current_user.id,
-        country=data.get("country") or country,
+        name=data.get("place") or data.get("country") or place,
+        kind=(data.get("kind") or "").strip() or None,
+        region=(data.get("region") or "").strip() or None,
         data_json=json.dumps(data, ensure_ascii=False),
     )
     db.add(guide)
@@ -775,23 +835,28 @@ async def get_ai_suggestions(
         return data
 
     try:
-        raw = await _call_ai(prompt)
-        parsed = _parse_ai_response(raw)
+        text = await _call_ai(prompt)
+        # `_parse_ai_response` devolve uma LISTA de candidatos — validar a lista
+        # dava sempre False e o endpoint respondia sempre com o fallback
+        # estático, mesmo com a IA a funcionar.
+        parsed = next((c for c in _parse_ai_response(text) if _validate_suggestions(c)), None)
 
-        if parsed and _validate_suggestions(parsed):
-            # Ensure avg_price exists
-            for acc_type, default_price in {"hostel": 20, "airbnb": 50, "hotel_3star": 70, "hotel_4star": 120}.items():
-                if acc_type in parsed.get("accommodation", {}):
-                    if "avg_price" not in parsed["accommodation"][acc_type]:
-                        parsed["accommodation"][acc_type]["avg_price"] = default_price
+        if parsed:
+            return _inject_urls(
+                _completa_suggestions(parsed, req.destination, req.country)
+            )
 
-            return _inject_urls(parsed)
-        else:
-            return _inject_urls(_fallback_suggestions(req.destination, req.country))
+        logger.warning(
+            f"suggestions: sem JSON válido para {req.destination} "
+            f"[{ai_engine.status()['engine']}], a usar o fallback. "
+            f"Texto ({len(text)}B): {text[:200]!r}"
+        )
+        return _inject_urls(_fallback_suggestions(req.destination, req.country))
 
     except HTTPException:
         raise
-    except Exception:
+    except Exception as e:
+        logger.warning(f"suggestions falhou para {req.destination}: {e}")
         return _inject_urls(_fallback_suggestions(req.destination, req.country))
 
 
@@ -818,10 +883,10 @@ async def get_more_suggestions(
     )
 
     try:
-        raw = await _call_ai(prompt)
-        parsed = _parse_ai_response(raw)
+        candidates = _parse_ai_response(await _call_ai(prompt))
+        parsed = next((c for c in candidates if _validate_more_suggestions(c)), None)
 
-        if parsed and _validate_more_suggestions(parsed):
+        if parsed:
             # Return only attractions and food (no accommodation)
             result = {
                 "attractions": parsed.get("attractions", {"free": [], "paid": []}),
@@ -833,12 +898,14 @@ async def get_more_suggestions(
             if "paid" not in result["attractions"]:
                 result["attractions"]["paid"] = []
             return result
-        else:
-            return {"attractions": {"free": [], "paid": []}, "food": []}
+
+        logger.warning(f"suggestions/more: sem JSON válido para {req.destination}.")
+        return {"attractions": {"free": [], "paid": []}, "food": []}
 
     except HTTPException:
         raise
-    except Exception:
+    except Exception as e:
+        logger.warning(f"suggestions/more falhou para {req.destination}: {e}")
         return {"attractions": {"free": [], "paid": []}, "food": []}
 
 
@@ -853,6 +920,9 @@ class ItineraryRequest(BaseModel):
 class ItineraryModifyRequest(BaseModel):
     trip_id: int
     instruction: str  # e.g. "Não quero ir à ilha X" / "Quero menos praias e mais nightlife"
+    # True quando o texto foi construído pela app (botões de "incluir o que
+    # falta", remover/substituir item) em vez de escrito pelo utilizador.
+    auto: bool = False
 
 
 class ItineraryReplaceDayRequest(BaseModel):
@@ -923,20 +993,79 @@ def _shared_rules(nights_total: int) -> str:
     )
 
 
+_MONTH_NAMES_EN = [
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+]
+
+
+# Os sítios do Explorar têm tipo em português; a IA lê o prompt em inglês.
+_KIND_EN = {
+    "país": "country", "pais": "country", "região": "region", "regiao": "region",
+    "ilha": "island", "cidade": "city", "natureza": "nature area", "zona": "area",
+    "spot": "spot",
+}
+
+
+def _trip_places(trip: models.Trip) -> str:
+    """Os sítios da viagem numa linha. Podem ser vários, e nem todos são cidades."""
+    places = [c for c in (trip.cities or []) if c.get("city")]
+    if not places:
+        return f"{trip.destination}, {trip.country}"
+
+    parts = []
+    for p in places:
+        name, region = p["city"], (p.get("country") or "").strip()
+        label = name if not region or region == name else f"{name}, {region}"
+        kind = _KIND_EN.get((p.get("kind") or "").strip().lower())
+        if kind and kind != "city":
+            label += f" (a {kind}, not a single city — plan across the places worth seeing inside it)"
+        parts.append(label)
+    return " + ".join(parts)
+
+
+def _months_label(trip: models.Trip) -> str:
+    labels = []
+    for m in trip.months:
+        try:
+            labels.append(f"{_MONTH_NAMES_EN[int(m[5:7]) - 1]} {m[:4]}")
+        except (ValueError, IndexError):
+            continue
+    return " or ".join(labels)
+
+
+def _trip_dates_line(trip: models.Trip) -> str:
+    nights = (trip.end_date - trip.start_date).days
+    if trip.date_mode == "flexible":
+        window = f"{trip.start_date.isoformat()} to {trip.end_date.isoformat()}"
+        return (
+            f"- Dates: NOT BOOKED YET. The traveler wants roughly {nights + 1} days, "
+            f"travelling in {_months_label(trip) or 'a month still to decide'}. "
+            f"Plan {nights + 1} days and use {window} as a provisional window for the `date` fields. "
+            f"Prefer advice that holds for that time of year (weather, season, opening times) "
+            f"over anything tied to an exact date.\n"
+        )
+    arrival_info = f" arriving around {trip.start_time}" if trip.start_time else ""
+    departure_info = f" departing around {trip.end_time}" if trip.end_time else ""
+    return (
+        f"- Dates: {trip.start_date.isoformat()} to {trip.end_date.isoformat()} "
+        f"({nights} nights, {nights + 1} days){arrival_info}{departure_info}\n"
+    )
+
+
 def _build_itinerary_prompt(trip: models.Trip, user: models.User, user_prompt: str) -> str:
     nights = (trip.end_date - trip.start_date).days
     profile = _profile_descriptor(user, trip.travelers or 1)
-    arrival_info = f" arriving around {trip.start_time}" if trip.start_time else ""
-    departure_info = f" departing around {trip.end_time}" if trip.end_time else ""
 
     return (
         f"You are a travel planner. Build a complete, MAXIMALLY DENSE day-by-day itinerary for someone who moves fast and wants to see absolutely everything cool.\n"
-        f"- Destination: {trip.destination}, {trip.country}\n"
-        f"- Dates: {trip.start_date.isoformat()} to {trip.end_date.isoformat()} ({nights} nights, {nights + 1} days){arrival_info}{departure_info}\n"
+        f"- Destination: {_trip_places(trip)}\n"
+        f"{_trip_dates_line(trip)}"
         f"- Traveler profile: {profile}\n"
         f"- Pace: FAST. They walk a lot, don't linger, and want quantity AND quality. Err on the side of MORE items per day, not fewer.\n\n"
         f"User's request:\n\"{user_prompt}\"\n\n"
-        f"Tailor the plan to the request. Decide how many days in each place. If they mention islands/regions/side trips, include them. "
+        f"Tailor the plan to the request. Every city listed in Destination must get at least one day, and you decide how to split the days between them "
+        f"(include the travel legs between cities as `transport` items). If they mention islands/regions/side trips, include them. "
         f"For each location include: must-see landmarks, hidden gems, viewpoints, the most-loved local food spots, markets, photogenic neighbourhoods to walk, and 1-2 unique experiences (sunset spot, free walking tour, rooftop bar, etc).\n\n"
         f"Output ONLY this exact raw JSON (no markdown, no prose):\n"
         f"{_output_schema_text()}\n\n"
@@ -974,7 +1103,8 @@ def _build_modify_prompt(
 
     return (
         f"You are editing an existing travel itinerary.\n"
-        f"Trip: {trip.destination}, {trip.country} ({trip.start_date} to {trip.end_date}, {expected_days} days total)\n"
+        f"Trip: {_trip_places(trip)} ({expected_days} days total"
+        f"{', dates not booked yet' if trip.date_mode == 'flexible' else f', {trip.start_date} to {trip.end_date}'})\n"
         f"Traveler profile: {profile}\n\n"
         f"FULL HISTORY of the user's instructions (oldest → newest). EVERY one still applies unless directly contradicted by a later one:\n"
         f"{history_block}\n\n"
@@ -1101,14 +1231,49 @@ def _ensure_all_days(parsed: dict, trip: models.Trip, fallback: dict | None = No
     return placeholders
 
 
-def _load_history(trip: models.Trip) -> list[str]:
+def _load_entries(trip: models.Trip) -> list[dict]:
+    """Histórico como entradas {"t": texto, "auto": bool}.
+
+    Guardou-se durante muito tempo uma lista de strings; essas continuam a ler-se
+    e contam como pedidos do utilizador.
+    """
     if not trip.itinerary_history_json:
         return []
     try:
         data = json.loads(trip.itinerary_history_json)
-        return [str(x) for x in data if x] if isinstance(data, list) else []
     except json.JSONDecodeError:
         return []
+    if not isinstance(data, list):
+        return []
+    entradas = []
+    for x in data:
+        if isinstance(x, dict):
+            texto = str(x.get("t") or "")
+            if texto:
+                entradas.append({"t": texto, "auto": bool(x.get("auto"))})
+        elif x:
+            entradas.append({"t": str(x), "auto": False})
+    return entradas
+
+
+def _load_history(trip: models.Trip) -> list[str]:
+    """Tudo o que já foi pedido, por ordem — é o contexto que a IA precisa."""
+    return [e["t"] for e in _load_entries(trip)]
+
+
+def _load_asks(trip: models.Trip) -> list[str]:
+    """Só o que o utilizador escreveu.
+
+    As instruções que a app gera sozinha ("refaz para incluir X", "remove Y do
+    dia 3") não são pedidos: analisá-las punha as suas próprias palavras na
+    lista de sítios em falta — o aviso chegou a acusar o plano de não incluir
+    "Refaz".
+    """
+    return [e["t"] for e in _load_entries(trip) if not e["auto"]]
+
+
+def _dump_history(entradas: list[dict]) -> str:
+    return json.dumps(entradas, ensure_ascii=False)
 
 
 MIN_ITEMS_PER_DAY = 5
@@ -1149,7 +1314,7 @@ def _build_single_day_prompt(
 
     return (
         f"You are filling in ONE single day of an existing travel plan.\n"
-        f"Trip: {trip.destination}, {trip.country}\n"
+        f"Trip: {_trip_places(trip)}\n"
         f"Traveler profile: {profile}\n\n"
         f"FULL HISTORY of user instructions (oldest → newest, ALL apply):\n{history_block}\n\n"
         f"Other days already in the plan (so you DON'T repeat their attractions in this day):\n"
@@ -1204,11 +1369,19 @@ async def _autofill_incomplete_days(
     if not incomplete:
         return 0
 
+    # Cada chamada ao modelo local leva ~3 minutos: seis delas eram 18 minutos
+    # com o utilizador à espera de uma página. Quando a app está a andar pela
+    # rede de segurança, preenchem-se os dois dias mais vazios e os restantes
+    # ficam marcados para ele mandar preencher depois.
+    if ai_engine.status()["engine"] == ai_engine.LOCAL:
+        max_calls = min(max_calls, 2)
+        logger.warning("Auto-fill a correr no modelo local: limitado a 2 dias.")
+
     filled = 0
     for day_num in incomplete[:max_calls]:
         prompt = _build_single_day_prompt(trip, user, parsed, day_num, history)
         try:
-            raw = await _call_ai(prompt)
+            text = await _call_ai(prompt, allow_local=ITINERARY_ALLOW_LOCAL)
         except AIRateLimit:
             logger.warning(f"Auto-fill day {day_num} hit rate limit, skipping.")
             continue
@@ -1216,7 +1389,7 @@ async def _autofill_incomplete_days(
             logger.warning(f"Auto-fill day {day_num} failed: {e}")
             continue
 
-        candidates = _parse_ai_response(raw)
+        candidates = _parse_ai_response(text)
         day_data = next((c for c in candidates if _validate_single_day(c)), None)
         if not day_data:
             logger.warning(f"Auto-fill day {day_num}: no valid JSON in response.")
@@ -1249,12 +1422,189 @@ async def _autofill_incomplete_days(
     return filled
 
 
+def _fold(s: str) -> str:
+    """Sem acentos e em minúsculas, para comparar nomes escritos de maneiras diferentes."""
+    s = unicodedata.normalize("NFKD", str(s or "").lower())
+    return "".join(c for c in s if not unicodedata.combining(c))
+
+
+# Palavras com maiúscula que começam frases ou datas — não são sítios pedidos.
+_NAO_E_SITIO = {
+    _fold(w) for w in (
+        "Quero", "Queria", "Gostava", "Preciso", "Tenho", "Vou", "Adoro", "Faz", "Fazer",
+        "Ainda", "Também", "Depois", "Mais", "Não", "Sim", "Ex", "Plano", "Dias", "Dia",
+        # Verbos de comando: aparecem em maiúscula no início das instruções e
+        # chegaram a ser acusados de faltar no plano ("Refaz", "Mantém").
+        "Refaz", "Refazer", "Mantém", "Manter", "Inclui", "Incluir", "Remove",
+        "Remover", "Tira", "Tirar", "Substitui", "Substituir", "Adiciona",
+        "Adicionar", "Troca", "Trocar", "Muda", "Mudar", "Junta", "Juntar",
+        # Direcções e genéricos: "o Sul", "o Norte" não são sítios pedidos.
+        "Norte", "Sul", "Este", "Oeste", "Centro", "Litoral", "Interior",
+        "North", "South", "East", "West", "Budget", "Hotel", "Hostel",
+        "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto",
+        "Setembro", "Outubro", "Novembro", "Dezembro",
+        "January", "February", "March", "April", "May", "June", "July", "August",
+        "September", "October", "November", "December",
+    )
+}
+
+_PALAVRA_MAIUSCULA = re.compile(r"\b[A-ZÁÀÂÃÉÊÍÓÔÕÚÇ][\wÁÀÂÃÉÊÍÓÔÕÚÇáàâãéêíóôõúç'-]{2,}")
+
+
+def _sitios_pedidos(texto: str) -> list[str]:
+    """Nomes próprios que o utilizador escreveu no pedido ("Neuschwanstein Castle").
+
+    Heurística simples: sequências de palavras com maiúscula. Só serve para
+    avisar — falhar um nome é melhor do que inventar um aviso a mais.
+    """
+    nomes: list[str] = []
+    for frase in re.split(r"[.,;!?\n]", texto or ""):
+        atual: list[str] = []
+        fim_anterior = -2
+        for m in _PALAVRA_MAIUSCULA.finditer(frase):
+            palavra = m.group(0)
+            # Só encadeia palavras coladas por um espaço ("Bavarian Alps"). Em
+            # "Rothenburg ob der Tauber" o "ob der" corta o grupo — juntá-las
+            # dava "Rothenburg Tauber", que não existe em lado nenhum.
+            se_segue = m.start() == fim_anterior + 1
+            if atual and not se_segue:
+                nomes.append(" ".join(atual))
+                atual = []
+            fim_anterior = m.end()
+            if _fold(palavra) in _NAO_E_SITIO:
+                if atual:
+                    nomes.append(" ".join(atual))
+                    atual = []
+                continue
+            atual.append(palavra)
+        if atual:
+            nomes.append(" ".join(atual))
+    return nomes
+
+
+def _texto_do_plano(parsed: dict) -> str:
+    """Só o que o plano tem mesmo: dias, locais e items.
+
+    O `summary` e as `rules` ficam de fora de propósito — é lá que a IA escreve
+    "cobrindo a Baviera, incluindo Neuschwanstein" enquanto os dias não têm nada
+    disso. Aceitá-los como prova era deixar-se enganar pelo que ela diz de si.
+    """
+    partes: list[str] = []
+    for d in parsed.get("days", []):
+        if not isinstance(d, dict):
+            continue
+        partes += [str(d.get("location", "")), str(d.get("title", ""))]
+        for it in d.get("items", []):
+            if isinstance(it, dict):
+                partes += [str(it.get("name", "")), str(it.get("description", ""))]
+    return _fold(" | ".join(partes))
+
+
+# Palavras que descrevem o tipo de sítio, não o sítio. "Bavarian Alps" e
+# "Linderhof Palace" só se reconhecem pela primeira metade.
+_GENERICOS = {
+    _fold(w) for w in (
+        "castle", "palace", "alps", "mountains", "mountain", "museum", "park",
+        "church", "cathedral", "bridge", "lake", "river", "valley", "gardens",
+        "garden", "square", "tower", "island", "national", "old", "town", "city",
+        "castelo", "palacio", "alpes", "montanhas", "museu", "parque", "igreja",
+        "catedral", "ponte", "lago", "rio", "vale", "jardim", "jardins", "praca",
+        "torre", "ilha", "nacional", "cidade", "velha", "antiga", "centro",
+    )
+}
+
+
+def _tokens_distintivos(nome: str) -> list[str]:
+    tokens = [t for t in re.split(r"[^0-9a-z]+", _fold(nome)) if len(t) >= 4]
+    fortes = [t for t in tokens if t not in _GENERICOS]
+    return fortes or tokens
+
+
+def _prefixo_comum(a: str, b: str) -> int:
+    n = 0
+    for x, y in zip(a, b):
+        if x != y:
+            break
+        n += 1
+    return n
+
+
+def _token_no_plano(token: str, palavras: set[str]) -> bool:
+    """O sítio aparece no plano, mesmo escrito noutra língua?
+
+    O plano vem em português e o pedido muitas vezes em inglês: "Bavarian Alps"
+    está lá como "Alpes Bávaros" e a comparação literal dizia que faltava. Um
+    prefixo comum de 4 letras mais parecença geral apanha bavarian/bávaros,
+    berlin/berlim e munich/munique sem apanhar linderhof/lindau.
+    """
+    for p in palavras:
+        if p == token or p.startswith(token) or token.startswith(p):
+            return True
+        if _prefixo_comum(token, p) >= 4 and SequenceMatcher(None, token, p).ratio() >= 0.6:
+            return True
+    return False
+
+
+def _coverage_gaps(trip: models.Trip, pedidos: list[str], parsed: dict) -> list[str]:
+    """O que o utilizador pediu e o plano não tem.
+
+    A IA escreve nas "regras" que vai incluir um sítio e depois não o inclui —
+    e o resumo chega a garantir que incluiu. Isto compara o plano com o que foi
+    pedido em vez de acreditar no que ele diz sobre si próprio.
+    """
+    plano = _texto_do_plano(parsed)
+    palavras_plano = {w for w in re.split(r"[^0-9a-z]+", plano) if len(w) >= 4}
+    em_falta: list[str] = []
+    vistos: set[str] = set()
+
+    def falta(nome: str) -> None:
+        chave = _fold(nome)
+        if not chave or chave in vistos:
+            return
+        if chave in plano:
+            return
+        # Basta uma das partes distintivas aparecer. Na dúvida não se avisa: um
+        # aviso errado faz-se ignorar mais depressa do que um aviso a menos.
+        if any(_token_no_plano(t, palavras_plano) for t in _tokens_distintivos(nome)):
+            return
+        vistos.add(chave)
+        em_falta.append(nome)
+
+    # Os sítios da viagem são de confiança: foram escolhidos, não adivinhados.
+    for sitio in trip.cities:
+        if sitio.get("city"):
+            falta(sitio["city"])
+
+    for texto in pedidos:
+        for nome in _sitios_pedidos(texto):
+            # Nomes muito curtos dão falsos positivos ("Ex", "Sul").
+            if len(nome) >= 5:
+                falta(nome)
+
+    # "Rothenburg ob der Tauber" já cobre "Rothenburg" e "Tauber" — listar as
+    # três fazia o aviso parecer maior do que o problema.
+    resultado = [
+        nome for nome in em_falta
+        if not any(o is not nome and _fold(nome) in _fold(o) for o in em_falta)
+    ]
+    return resultado[:10]
+
+
+def _marca_gaps(parsed: dict, trip: models.Trip, pedidos: list[str]) -> dict:
+    gaps = _coverage_gaps(trip, pedidos, parsed)
+    parsed["coverage_gaps"] = gaps
+    if gaps:
+        logger.warning(f"Plano da viagem {trip.id} não cobre: {gaps}")
+    return parsed
+
+
 async def _generate_with_retry(prompt: str, attempts: int = 2) -> dict | None:
     """Try the AI a few times. Raises HTTPException(429) if rate-limited persistently."""
     rate_limit_count = 0
+    empty_count = 0
     for i in range(attempts):
         try:
-            raw = await _call_ai(prompt)
+            text = await _call_ai(prompt, allow_local=ITINERARY_ALLOW_LOCAL)
         except AIRateLimit as e:
             rate_limit_count += 1
             logger.warning(f"AI rate limit (attempt {i + 1}): {e}.")
@@ -1269,10 +1619,15 @@ async def _generate_with_retry(prompt: str, attempts: int = 2) -> dict | None:
             logger.warning(f"AI call failed (attempt {i + 1}): {e}")
             continue
 
-        text = _extract_token_text(raw)
-        candidates = _parse_ai_response(raw)
+        if not text:
+            # Nenhum dos três motores respondeu — repetir não ajuda.
+            empty_count += 1
+            logger.warning(f"AI attempt {i + 1}: nenhum motor respondeu.")
+            continue
+
+        candidates = _parse_ai_response(text)
         logger.warning(
-            f"AI attempt {i + 1}: raw={len(raw)}B, text={len(text)}B, "
+            f"AI attempt {i + 1} [{ai_engine.status()['engine']}]: text={len(text)}B, "
             f"candidates={len(candidates)}. "
             f"Text head: {text[:300]!r} ... Tail: {text[-300:]!r}"
         )
@@ -1282,7 +1637,6 @@ async def _generate_with_retry(prompt: str, attempts: int = 2) -> dict | None:
                 return cand
 
         if candidates:
-            sample_keys = list(candidates[0].keys()) if isinstance(candidates[0], dict) else []
             sizes = [
                 (i, list(c.keys()) if isinstance(c, dict) else type(c).__name__)
                 for i, c in enumerate(candidates)
@@ -1292,7 +1646,7 @@ async def _generate_with_retry(prompt: str, attempts: int = 2) -> dict | None:
                 f"Blocks: {sizes}. First block sample: {json.dumps(candidates[0], ensure_ascii=False)[:500]}"
             )
             try:
-                with open("/tmp/travel-ai-last-bad.json", "w") as f:
+                with open(os.path.join(tempfile.gettempdir(), "travel-ai-last-bad.json"), "w") as f:
                     f.write("=== EXTRACTED TEXT ===\n")
                     f.write(text)
                     f.write("\n\n=== CANDIDATES ===\n")
@@ -1302,23 +1656,82 @@ async def _generate_with_retry(prompt: str, attempts: int = 2) -> dict | None:
         else:
             # No JSON at all? Dump full text for inspection.
             try:
-                with open("/tmp/travel-ai-last-bad.json", "w") as f:
+                with open(os.path.join(tempfile.gettempdir(), "travel-ai-last-bad.json"), "w") as f:
                     f.write("=== EXTRACTED TEXT (no JSON candidates) ===\n")
                     f.write(text)
             except Exception:
                 pass
 
     if rate_limit_count == attempts:
-        raise HTTPException(
-            status_code=429,
-            detail="A IA está com rate limit. Espera ~30 segundos e tenta de novo.",
-        )
+        raise HTTPException(status_code=429, detail=RATE_LIMIT_MSG)
+    if empty_count == attempts:
+        raise HTTPException(status_code=503, detail=SEM_IA_ITINERARIO_MSG)
     return None
 
 
-@router.post("/itinerary")
+async def _gerar_plano(trip: models.Trip, user: models.User, pedido: str, db: Session) -> dict:
+    """Gera e grava o plano da viagem. Levanta HTTPException se a IA não der.
+
+    Serve o pedido do utilizador e a fila de repetições — o que corre no browser
+    e o que corre sozinho de hora a hora têm de dar exatamente o mesmo plano.
+    """
+    prompt = _build_itinerary_prompt(trip, user, pedido)
+    parsed = await _generate_with_retry(prompt)
+    if not parsed:
+        raise HTTPException(
+            status_code=502,
+            detail="A IA não conseguiu gerar um plano válido (resposta truncada ou inválida). Tenta com uma descrição mais curta ou tenta de novo.",
+        )
+
+    _ensure_all_days(parsed, trip)
+    # Make sure every day has enough items — fill the thin/empty ones via
+    # single-day AI calls (which don't get truncated).
+    await _autofill_incomplete_days(parsed, trip, user, [pedido])
+    _recompute_total(parsed)
+    _marca_gaps(parsed, trip, [pedido])
+    trip.itinerary_json = json.dumps(parsed, ensure_ascii=False)
+    trip.itinerary_prompt = pedido
+    trip.itinerary_history_json = _dump_history([{"t": pedido, "auto": False}])
+    _limpa_fila(trip)
+    db.commit()
+    return parsed
+
+
+def _limpa_fila(trip: models.Trip) -> None:
+    trip.plan_status = None
+    trip.plan_prompt = None
+    trip.plan_error = None
+
+
+def _estado_fila(trip: models.Trip) -> dict:
+    return {
+        "status": "pending",
+        "prompt": trip.plan_prompt,
+        "attempts": trip.plan_attempts or 0,
+        "last_attempt": trip.plan_last_attempt.isoformat() if trip.plan_last_attempt else None,
+        "error": trip.plan_error,
+        "retry_hours": PLAN_RETRY_HOURS,
+    }
+
+
+def _mete_na_fila(trip: models.Trip, pedido: str, erro: str, db: Session) -> dict:
+    """A IA está em baixo: guarda o pedido e deixa o servidor tentar mais tarde."""
+    trip.plan_status = "pending"
+    trip.plan_prompt = pedido
+    trip.plan_attempts = (trip.plan_attempts or 0) + 1
+    trip.plan_last_attempt = datetime.utcnow()
+    trip.plan_error = erro
+    db.commit()
+    logger.warning(
+        f"Plano da viagem {trip.id} em fila (tentativa {trip.plan_attempts}): {erro}"
+    )
+    return _estado_fila(trip)
+
+
+@router.post("/itinerary", status_code=200)
 async def generate_itinerary(
     req: ItineraryRequest,
+    response: Response,
     current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -1330,25 +1743,80 @@ async def generate_itinerary(
     if not trip:
         raise HTTPException(status_code=404, detail="Trip not found")
 
-    prompt = _build_itinerary_prompt(trip, current_user, req.prompt)
-    parsed = await _generate_with_retry(prompt)
-    if not parsed:
-        raise HTTPException(
-            status_code=502,
-            detail="A IA não conseguiu gerar um plano válido (resposta truncada ou inválida). Tenta com uma descrição mais curta ou tenta de novo.",
-        )
+    try:
+        return await _gerar_plano(trip, current_user, req.prompt, db)
+    except HTTPException as e:
+        # Rate limit ou nenhum agente a responder não é erro do utilizador: o
+        # pedido fica em fila em vez de se perder. Erros de conteúdo (502) são
+        # outra coisa — repetir sozinho não os resolve.
+        if e.status_code not in (429, 503):
+            raise
+        db.rollback()
+        estado = _mete_na_fila(trip, req.prompt, str(e.detail), db)
+        response.status_code = 202
+        return estado
 
-    _ensure_all_days(parsed, trip)
-    # Make sure every day has enough items — fill the thin/empty ones via
-    # single-day AI calls (which don't get truncated).
-    await _autofill_incomplete_days(parsed, trip, current_user, [req.prompt])
-    _recompute_total(parsed)
-    trip.itinerary_json = json.dumps(parsed, ensure_ascii=False)
-    trip.itinerary_prompt = req.prompt
-    trip.itinerary_history_json = json.dumps([req.prompt], ensure_ascii=False)
+
+@router.post("/itinerary/{trip_id}/cancel-pending")
+def cancel_pending_plan(
+    trip_id: int,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    trip = (
+        db.query(models.Trip)
+        .filter(models.Trip.id == trip_id, models.Trip.user_id == current_user.id)
+        .first()
+    )
+    if not trip:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    _limpa_fila(trip)
     db.commit()
+    return {"ok": True}
 
-    return parsed
+
+# ── Fila: voltar a tentar os planos que ficaram por gerar ────────────────
+
+PLAN_RETRY_HOURS = float(os.getenv("PLAN_RETRY_HOURS", "1"))
+# Ao fim de dois dias a falhar, deixa de tentar — a esta altura o problema não
+# é passageiro e vale mais o utilizador saber do que a fila andar sozinha.
+PLAN_MAX_ATTEMPTS = int(os.getenv("PLAN_MAX_ATTEMPTS", "48"))
+
+
+async def retry_pending_plans(db: Session) -> int:
+    """Tenta gerar os planos que ficaram à espera. Devolve quantos saíram."""
+    pendentes = (
+        db.query(models.Trip)
+        .filter(models.Trip.plan_status == "pending")
+        .order_by(models.Trip.plan_last_attempt.asc())
+        .all()
+    )
+    if not pendentes:
+        return 0
+
+    logger.warning(f"Fila de planos: {len(pendentes)} à espera.")
+    feitos = 0
+    for trip in pendentes:
+        if (trip.plan_attempts or 0) >= PLAN_MAX_ATTEMPTS:
+            trip.plan_status = "failed"
+            db.commit()
+            logger.warning(f"Plano da viagem {trip.id}: desisti ao fim de {trip.plan_attempts} tentativas.")
+            continue
+        try:
+            await _gerar_plano(trip, trip.user, trip.plan_prompt or "", db)
+            feitos += 1
+            logger.warning(f"Plano da viagem {trip.id} gerado pela fila.")
+        except HTTPException as e:
+            db.rollback()
+            _mete_na_fila(trip, trip.plan_prompt or "", str(e.detail), db)
+            # Se a IA está em baixo para uma, está para todas — não se insiste.
+            if e.status_code in (429, 503):
+                break
+        except Exception as e:
+            db.rollback()
+            logger.exception(f"Fila de planos: viagem {trip.id} falhou: {e}")
+            _mete_na_fila(trip, trip.plan_prompt or "", str(e), db)
+    return feitos
 
 
 @router.post("/itinerary/modify")
@@ -1372,8 +1840,10 @@ async def modify_itinerary(
     except json.JSONDecodeError:
         raise HTTPException(status_code=500, detail="Stored itinerary is corrupted")
 
-    history = _load_history(trip)
-    history.append(req.instruction)
+    entradas = _load_entries(trip)
+    entradas.append({"t": req.instruction, "auto": bool(req.auto)})
+    history = [e["t"] for e in entradas]
+    asks = [e["t"] for e in entradas if not e["auto"]]
 
     prompt = _build_modify_prompt(trip, current_user, current, req.instruction, history)
     parsed = await _generate_with_retry(prompt)
@@ -1386,8 +1856,9 @@ async def modify_itinerary(
     _ensure_all_days(parsed, trip, fallback=current)
     await _autofill_incomplete_days(parsed, trip, current_user, history)
     _recompute_total(parsed)
+    _marca_gaps(parsed, trip, asks)
     trip.itinerary_json = json.dumps(parsed, ensure_ascii=False)
-    trip.itinerary_history_json = json.dumps(history, ensure_ascii=False)
+    trip.itinerary_history_json = _dump_history(entradas)
     db.commit()
 
     return parsed
@@ -1444,7 +1915,7 @@ async def replace_day(
 
     prompt = (
         f"You are rewriting ONE day of a travel itinerary in a NEW location.\n"
-        f"Trip base: {trip.destination}, {trip.country}\n"
+        f"Trip base: {_trip_places(trip)}\n"
         f"Traveler profile: {profile}\n\n"
         f"╔════════════════════════════════════════════════════════════════╗\n"
         f"║ HARD REQUIREMENT — DO THIS LITERALLY:                          ║\n"
@@ -1474,12 +1945,18 @@ async def replace_day(
         f"Output JUST the JSON object."
     )
 
-    raw = await _call_ai(prompt)
-    candidates = _parse_ai_response(raw)
+    try:
+        text = await _call_ai(prompt, allow_local=ITINERARY_ALLOW_LOCAL)
+    except AIRateLimit:
+        raise HTTPException(status_code=429, detail=RATE_LIMIT_MSG)
+    if not text:
+        raise HTTPException(status_code=503, detail=SEM_IA_ITINERARIO_MSG)
+
+    candidates = _parse_ai_response(text)
     day_data = next((c for c in candidates if _validate_single_day(c)), None)
 
     if not day_data:
-        logger.warning(f"replace-day: no valid JSON. Text head: {_extract_token_text(raw)[:200]!r}")
+        logger.warning(f"replace-day: no valid JSON. Text head: {text[:200]!r}")
         raise HTTPException(
             status_code=502,
             detail="A IA não conseguiu gerar o dia. Tenta de novo ou usa uma localização mais clara.",
@@ -1505,10 +1982,12 @@ async def replace_day(
     current["days"] = days
 
     # Update rules implicitly via a history entry that records the choice.
-    history.append(f"Dia {req.day_number} → {new_loc}")
+    entradas = _load_entries(trip)
+    entradas.append({"t": f"Dia {req.day_number} → {new_loc}", "auto": True})
     _recompute_total(current)
+    _marca_gaps(current, trip, [e["t"] for e in entradas if not e["auto"]])
     trip.itinerary_json = json.dumps(current, ensure_ascii=False)
-    trip.itinerary_history_json = json.dumps(history, ensure_ascii=False)
+    trip.itinerary_history_json = _dump_history(entradas)
     db.commit()
 
     return current
@@ -1528,12 +2007,26 @@ def get_itinerary(
     if not trip:
         raise HTTPException(status_code=404, detail="Trip not found")
     if not trip.itinerary_json:
-        return {"itinerary": None, "prompt": None, "history": []}
-    try:
         return {
-            "itinerary": json.loads(trip.itinerary_json),
+            "itinerary": None,
+            "prompt": trip.plan_prompt,
+            "history": [],
+            "pending": _estado_fila(trip) if trip.plan_status == "pending" else None,
+        }
+    try:
+        itinerary = json.loads(_human(trip.itinerary_json))
+        history = _load_history(trip)
+        # Planos gerados antes desta verificação não têm o campo — calcula-se na
+        # leitura para o aviso também aparecer neles (não gasta IA nenhuma).
+        # Recalcula-se sempre, e não só quando falta: os planos guardados antes
+        # trazem avisos que já não se aplicam (chegou a haver "Refaz" na lista
+        # de sítios em falta) e ficariam para sempre presos ao plano.
+        itinerary["coverage_gaps"] = _coverage_gaps(trip, _load_asks(trip), itinerary)
+        return {
+            "itinerary": itinerary,
             "prompt": trip.itinerary_prompt,
-            "history": _load_history(trip),
+            "history": history,
+            "pending": _estado_fila(trip) if trip.plan_status == "pending" else None,
         }
     except json.JSONDecodeError:
         return {"itinerary": None, "prompt": trip.itinerary_prompt, "history": _load_history(trip)}
@@ -1555,5 +2048,7 @@ def delete_itinerary(
     trip.itinerary_json = None
     trip.itinerary_prompt = None
     trip.itinerary_history_json = None
+    _limpa_fila(trip)
+    trip.plan_attempts = 0
     db.commit()
     return {"ok": True}

@@ -9,6 +9,7 @@ export default function Register() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [gender, setGender] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -21,6 +22,11 @@ export default function Register() {
       return;
     }
 
+    if (!gender) {
+      setError('Escolhe o sexo');
+      return;
+    }
+
     if (password.length < 6) {
       setError('A password deve ter pelo menos 6 caracteres');
       return;
@@ -29,10 +35,10 @@ export default function Register() {
     setLoading(true);
 
     try {
-      await register(name, email, password);
+      await register(name, email, password, gender);
       navigate('/');
     } catch (err) {
-      setError(err.message || 'Failed to register');
+      setError(err.message || 'Não deu para criar a conta.');
     } finally {
       setLoading(false);
     }
@@ -65,7 +71,7 @@ export default function Register() {
               autoComplete="name"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-slate-400 placeholder:text-slate-400"
+              className="w-full px-4 py-3 bg-white text-slate-900 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-slate-400 placeholder:text-slate-400"
               placeholder="Nome"
               required
             />
@@ -76,7 +82,7 @@ export default function Register() {
               autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-slate-400 placeholder:text-slate-400"
+              className="w-full px-4 py-3 bg-white text-slate-900 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-slate-400 placeholder:text-slate-400"
               placeholder="Email"
               required
             />
@@ -87,7 +93,7 @@ export default function Register() {
               autoComplete="new-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-slate-400 placeholder:text-slate-400"
+              className="w-full px-4 py-3 bg-white text-slate-900 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-slate-400 placeholder:text-slate-400"
               placeholder="Password"
               required
             />
@@ -98,10 +104,30 @@ export default function Register() {
               autoComplete="new-password"
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
-              className="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-slate-400 placeholder:text-slate-400"
+              className="w-full px-4 py-3 bg-white text-slate-900 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-slate-400 placeholder:text-slate-400"
               placeholder="Confirmar password"
               required
             />
+
+            <div className="grid grid-cols-2 gap-2">
+              {[
+                ['m', 'Masculino'],
+                ['f', 'Feminino'],
+              ].map(([v, l]) => (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => setGender(v)}
+                  className={`py-2.5 rounded-xl text-sm font-medium border transition-colors ${
+                    gender === v
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-white text-slate-600 border-slate-200 hover:border-slate-400'
+                  }`}
+                >
+                  {l}
+                </button>
+              ))}
+            </div>
 
             <button
               type="submit"

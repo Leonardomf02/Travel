@@ -5,9 +5,9 @@ import ProtectedRoute from './components/ProtectedRoute';
 import Login from './pages/Login';
 import Register from './pages/Register';
 import Dashboard from './pages/Dashboard';
-import FlightExplorer from './pages/FlightExplorer';
-import Deals from './pages/Deals';
-import Countries from './pages/Countries';
+import Flights from './pages/Flights';
+import Saved from './pages/Saved';
+import Explore from './pages/Explore';
 import VisitedPlaces from './pages/VisitedPlaces';
 import TripPlanner from './pages/TripPlanner';
 import TripDetail from './pages/TripDetail';
@@ -37,9 +37,15 @@ export default function App() {
         }
       >
         <Route index element={<Dashboard />} />
-        <Route path="countries" element={<Countries />} />
-        <Route path="flights" element={<FlightExplorer />} />
-        <Route path="deals" element={<Deals />} />
+        <Route path="explore" element={<Explore />} />
+        {/* Explorar deixou de ser só países — o link antigo continua a servir */}
+        <Route path="countries" element={<Navigate to="/explore" replace />} />
+        <Route path="flights" element={<Flights />} />
+        {/* Voos e Deals passaram a ser a mesma página — links antigos continuam a servir */}
+        <Route path="deals" element={<Navigate to="/flights" replace />} />
+        <Route path="saved" element={<Saved />} />
+        {/* Sonhos passaram a ser a aba Sítios dos Guardados */}
+        <Route path="dreams" element={<Navigate to="/saved?tab=places" replace />} />
         <Route path="visited" element={<VisitedPlaces />} />
         <Route path="trips" element={<TripPlanner />} />
         <Route path="trips/:id" element={<TripDetail />} />

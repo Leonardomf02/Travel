@@ -2,6 +2,9 @@ import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../api';
+import { citiesLabel, countriesLabel, whenLabel } from '../lib/trips';
+import { countryCode } from '../lib/countries';
+import DailySuggestions from '../components/DailySuggestions';
 import {
   Plane,
   MapPin,
@@ -9,6 +12,7 @@ import {
   DollarSign,
   ArrowRight,
   TrendingUp,
+  Heart,
 } from 'lucide-react';
 
 export default function Dashboard() {
@@ -27,17 +31,21 @@ export default function Dashboard() {
 
   const loadData = async () => {
     try {
-      const [visited, trips] = await Promise.all([
+      const [visited, trips, visitedCountries] = await Promise.all([
         api.get('/visited'),
         api.get('/trips'),
+        api.get('/visited/countries').catch(() => []),
       ]);
 
       const visitedSpent = visited.reduce((sum, p) => sum + (p.total_spent || 0), 0);
       const tripSpent = trips.reduce((sum, t) => sum + (t.total_expense || 0), 0);
-      const countries = new Set([
-        ...visited.map((p) => p.country),
-        ...trips.map((t) => t.country),
-      ]);
+      // Só países onde já se foi (as viagens planeadas ainda não contam), pelo
+      // código ISO para "Czechia" e "Czech Republic" serem o mesmo.
+      const countries = new Set(
+        [...visited.map((p) => p.country), ...visitedCountries.map((c) => c.country)]
+          .filter(Boolean)
+          .map((c) => countryCode(c) || c.toLowerCase())
+      );
 
       setStats({
         totalVisited: visited.length,
@@ -68,7 +76,7 @@ export default function Dashboard() {
       iconBg: 'bg-blue-100',
     },
     {
-      label: 'Países',
+      label: 'Países visitados',
       value: stats.countries,
       icon: TrendingUp,
       color: 'bg-purple-50 text-purple-600',
@@ -90,10 +98,9 @@ export default function Dashboard() {
         <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white">
           Olá, {user?.name?.split(' ')[0]} 👋
         </h1>
-        <p className="text-slate-500 dark:text-slate-400 mt-1">
-          Aqui tens um resumo das tuas viagens.
-        </p>
       </div>
+
+      <DailySuggestions />
 
       {/* Stats */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
@@ -111,7 +118,7 @@ export default function Dashboard() {
       </div>
 
       {/* Quick Actions */}
-      <div className="grid sm:grid-cols-3 gap-4 mb-8">
+      <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
         <Link
           to="/flights"
           className="card group hover:border-brand-200 dark:hover:border-brand-800 hover:shadow-md transition-all duration-200 cursor-pointer"
@@ -141,6 +148,22 @@ export default function Dashboard() {
               <p className="text-sm text-slate-500 dark:text-slate-400">Gere o teu histórico</p>
             </div>
             <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors" />
+          </div>
+        </Link>
+
+        <Link
+          to="/saved?tab=places"
+          className="card group hover:border-rose-200 dark:hover:border-rose-800 hover:shadow-md transition-all duration-200 cursor-pointer"
+        >
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 bg-rose-50 dark:bg-rose-900/30 rounded-xl flex items-center justify-center">
+              <Heart className="w-5 h-5 text-rose-600 dark:text-rose-400" />
+            </div>
+            <div className="flex-1">
+              <h3 className="font-semibold text-slate-900 dark:text-white">Quero Visitar</h3>
+              <p className="text-sm text-slate-500 dark:text-slate-400">Sítios que guardaste</p>
+            </div>
+            <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-rose-600 dark:group-hover:text-rose-400 transition-colors" />
           </div>
         </Link>
 
@@ -181,14 +204,11 @@ export default function Dashboard() {
                 className="card hover:shadow-md transition-shadow"
               >
                 <h3 className="font-semibold text-slate-900 dark:text-white mb-1">
-                  {trip.destination}
+                  {citiesLabel(trip)}
                 </h3>
-                <p className="text-sm text-slate-500 dark:text-slate-400 mb-3">{trip.country}</p>
+                <p className="text-sm text-slate-500 dark:text-slate-400 mb-3">{countriesLabel(trip)}</p>
                 <div className="flex items-center justify-between text-sm">
-                  <span className="text-slate-500 dark:text-slate-400">
-                    {new Date(trip.start_date).toLocaleDateString('pt-PT')} →{' '}
-                    {new Date(trip.end_date).toLocaleDateString('pt-PT')}
-                  </span>
+                  <span className="text-slate-500 dark:text-slate-400">{whenLabel(trip)}</span>
                   {trip.total_expense > 0 && (
                     <span className="font-medium text-slate-900 dark:text-white">
                       €{trip.total_expense.toFixed(0)}

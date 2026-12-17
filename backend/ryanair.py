@@ -6,6 +6,7 @@
   a Wizz (ida e volta podem ser de companhias diferentes).
 """
 
+import asyncio
 import logging
 import time
 from dataclasses import dataclass
@@ -20,6 +21,27 @@ _UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML
 # Cache de rotas (mudam raramente) — TTL 24h
 _routes_cache: dict = {}  # origin -> (expires_at, list[dict])
 _ROUTES_TTL = 24 * 3600
+
+# Teto de páginas farfnd (a API pagina ~26 fares; 10 páginas ≫ qualquer origem)
+_MAX_PAGES = 10
+
+
+async def _fares_page(client: httpx.AsyncClient, endpoint: str,
+                      params: dict, page: int) -> dict | None:
+    """Uma página do farfnd, com 1 retry — um rate-limit transitório numa página
+    perderia silenciosamente todos os destinos das páginas seguintes."""
+    for attempt in range(2):
+        try:
+            r = await client.get(f"{BASE}/farfnd/v4/{endpoint}",
+                                 params={**params, "pageNumber": page},
+                                 headers={"User-Agent": _UA}, timeout=25)
+            if r.status_code == 200:
+                return r.json()
+            logger.warning(f"Ryanair {endpoint} p{page}: {r.status_code} {r.text[:150]}")
+        except Exception as e:
+            logger.warning(f"Ryanair {endpoint} p{page}: {e}")
+        await asyncio.sleep(1.0 + attempt)
+    return None
 
 
 @dataclass
@@ -73,6 +95,8 @@ async def active_airports(client: httpx.AsyncClient) -> list[dict]:
             "city": a.get("name", a["code"]),  # nome do aeroporto (ex. "London Stansted")
             "city_name": (a.get("city") or {}).get("name") or a.get("name", a["code"]),  # cidade limpa (ex. "London")
             "country": a.get("country", {}).get("name", ""),
+            "lat": (a.get("coordinates") or {}).get("latitude"),
+            "lng": (a.get("coordinates") or {}).get("longitude"),
         } for a in r.json() if a.get("code")]
         _airports_cache.update(data=airports, expires_at=time.time() + _ROUTES_TTL)
         return airports
@@ -133,34 +157,99 @@ async def round_trip_fares(
     if country_code:
         params["arrivalCountryCode"] = country_code
 
+    # A API pagina (~26 fares/página, campo nextPage) — sem seguir as páginas
+    # perdem-se destinos inteiros (ex. OPO em setembro: 69 fares em 3 páginas).
+    out = []
+    page = 0
     try:
-        r = await client.get(f"{BASE}/farfnd/v4/roundTripFares", params=params,
-                             headers={"User-Agent": _UA}, timeout=25)
-        if r.status_code != 200:
-            logger.warning(f"Ryanair roundTrip {origin}: {r.status_code} {r.text[:150]}")
-            return []
-        out = []
-        for fare in r.json().get("fares", []):
-            ob, ib = fare.get("outbound"), fare.get("inbound")
-            if not ob or not ib:
-                continue
-            d_ap = ob["arrivalAirport"]
-            dest = d_ap["iataCode"]
-            dest_city = (d_ap.get("city") or {}).get("name", d_ap.get("name", dest))
-            dest_country = d_ap.get("countryName", "")
-            out_date = _date(ob["departureDate"])
-            ret_date = _date(ib["departureDate"])
-            leg_out = Leg("Ryanair", origin, dest, dest_city, dest_country, out_date,
-                          _hhmm(ob["departureDate"]), _hhmm(ob["arrivalDate"]),
-                          float(ob["price"]["value"]), _oneway_url(origin, dest, out_date))
-            leg_in = Leg("Ryanair", dest, origin, dest_city, dest_country, ret_date,
-                         _hhmm(ib["departureDate"]), _hhmm(ib["arrivalDate"]),
-                         float(ib["price"]["value"]), _oneway_url(dest, origin, ret_date))
-            out.append((leg_out, leg_in))
-        return out
+        while page is not None and page < _MAX_PAGES:
+            body = await _fares_page(client, "roundTripFares", params, page)
+            if body is None:
+                break
+            for fare in body.get("fares", []):
+                ob, ib = fare.get("outbound"), fare.get("inbound")
+                if not ob or not ib:
+                    continue
+                d_ap = ob["arrivalAirport"]
+                dest = d_ap["iataCode"]
+                dest_city = (d_ap.get("city") or {}).get("name", d_ap.get("name", dest))
+                dest_country = d_ap.get("countryName", "")
+                out_date = _date(ob["departureDate"])
+                ret_date = _date(ib["departureDate"])
+                leg_out = Leg("Ryanair", origin, dest, dest_city, dest_country, out_date,
+                              _hhmm(ob["departureDate"]), _hhmm(ob["arrivalDate"]),
+                              float(ob["price"]["value"]), _oneway_url(origin, dest, out_date))
+                leg_in = Leg("Ryanair", dest, origin, dest_city, dest_country, ret_date,
+                             _hhmm(ib["departureDate"]), _hhmm(ib["arrivalDate"]),
+                             float(ib["price"]["value"]), _oneway_url(dest, origin, ret_date))
+                out.append((leg_out, leg_in))
+            nxt = body.get("nextPage")
+            page = nxt if isinstance(nxt, int) and nxt > page else None
     except Exception as e:
         logger.warning(f"Ryanair roundTrip {origin}: {e}")
-        return []
+    return out
+
+
+def _months(d_from: str, d_to: str) -> list[str]:
+    """['YYYY-MM', ...] cobrindo o intervalo de datas."""
+    y, m = int(d_from[:4]), int(d_from[5:7])
+    y2, m2 = int(d_to[:4]), int(d_to[5:7])
+    out = []
+    while (y, m) <= (y2, m2):
+        out.append(f"{y:04d}-{m:02d}")
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return out
+
+
+async def cheapest_per_day(
+    client: httpx.AsyncClient,
+    origin: str, dest: str,
+    dest_city: str, dest_country: str,
+    date_from: str, date_to: str,
+) -> list[Leg]:
+    """Perna mais barata de CADA dia da rota O→D dentro da janela (1 chamada/mês).
+
+    Complementa o roundTripFares (que só dá 1 par por destino) quando o utilizador
+    quer ver várias opções de datas/durações na mesma rota.
+    """
+    legs = []
+    for month in _months(date_from, date_to):
+        body = await _cheapest_month(client, origin, dest, month)
+        if body is None:
+            continue
+        for f in body.get("outbound", {}).get("fares", []):
+            price = (f.get("price") or {}).get("value")
+            day = f.get("day", "")
+            if not price or f.get("soldOut") or f.get("unavailable"):
+                continue
+            if not (date_from <= day <= date_to):
+                continue
+            legs.append(Leg("Ryanair", origin, dest, dest_city, dest_country, day,
+                            _hhmm(f.get("departureDate", "")), _hhmm(f.get("arrivalDate", "")),
+                            float(price), _oneway_url(origin, dest, day)))
+    return legs
+
+
+async def _cheapest_month(client: httpx.AsyncClient, origin: str, dest: str,
+                          month: str) -> dict | None:
+    """Um mês do cheapestPerDay, com retry: sem ele um rate-limit transitório
+    apagava em silêncio um mês inteiro de datas dessa rota."""
+    for attempt in range(3):
+        try:
+            r = await client.get(
+                f"{BASE}/farfnd/v4/oneWayFares/{origin}/{dest}/cheapestPerDay",
+                params={"outboundMonthOfDate": f"{month}-01", "currency": "EUR"},
+                headers={"User-Agent": _UA}, timeout=15,
+            )
+            if r.status_code == 200:
+                return r.json()
+            if r.status_code == 404:  # rota sem voos nesse mês
+                return None
+            logger.warning(f"Ryanair cheapestPerDay {origin}->{dest} {month}: {r.status_code}")
+        except Exception as e:
+            logger.warning(f"Ryanair cheapestPerDay {origin}->{dest} {month}: {e}")
+        await asyncio.sleep(1.0 + attempt)
+    return None
 
 
 async def one_way_fares(
@@ -180,25 +269,26 @@ async def one_way_fares(
     }
     if country_code:
         params["arrivalCountryCode"] = country_code
+    legs = []
+    page = 0
     try:
-        r = await client.get(f"{BASE}/farfnd/v4/oneWayFares", params=params,
-                             headers={"User-Agent": _UA}, timeout=25)
-        if r.status_code != 200:
-            logger.warning(f"Ryanair oneWay {origin}: {r.status_code} {r.text[:150]}")
-            return []
-        legs = []
-        for fare in r.json().get("fares", []):
-            ob = fare.get("outbound")
-            if not ob:
-                continue
-            d_ap = ob["arrivalAirport"]
-            dest = d_ap["iataCode"]
-            dest_city = (d_ap.get("city") or {}).get("name", d_ap.get("name", dest))
-            out_date = _date(ob["departureDate"])
-            legs.append(Leg("Ryanair", origin, dest, dest_city, d_ap.get("countryName", ""),
-                            out_date, _hhmm(ob["departureDate"]), _hhmm(ob["arrivalDate"]),
-                            float(ob["price"]["value"]), _oneway_url(origin, dest, out_date)))
-        return legs
+        while page is not None and page < _MAX_PAGES:
+            body = await _fares_page(client, "oneWayFares", params, page)
+            if body is None:
+                break
+            for fare in body.get("fares", []):
+                ob = fare.get("outbound")
+                if not ob:
+                    continue
+                d_ap = ob["arrivalAirport"]
+                dest = d_ap["iataCode"]
+                dest_city = (d_ap.get("city") or {}).get("name", d_ap.get("name", dest))
+                out_date = _date(ob["departureDate"])
+                legs.append(Leg("Ryanair", origin, dest, dest_city, d_ap.get("countryName", ""),
+                                out_date, _hhmm(ob["departureDate"]), _hhmm(ob["arrivalDate"]),
+                                float(ob["price"]["value"]), _oneway_url(origin, dest, out_date)))
+            nxt = body.get("nextPage")
+            page = nxt if isinstance(nxt, int) and nxt > page else None
     except Exception as e:
         logger.warning(f"Ryanair oneWay {origin}: {e}")
-        return []
+    return legs

@@ -1,47 +1,49 @@
 import { Plane } from 'lucide-react';
 
 const AIRLINE_STYLE = {
-  'Ryanair': 'bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300',
-  'Wizz Air': 'bg-fuchsia-50 text-fuchsia-700 dark:bg-fuchsia-900/30 dark:text-fuchsia-300',
+  'Ryanair': 'bg-sky-100/70 text-sky-800 dark:bg-sky-500/15 dark:text-sky-300',
+  'Wizz Air': 'bg-rose-100/70 text-rose-800 dark:bg-rose-500/15 dark:text-rose-300',
 };
 
 export const airlineClass = (name) =>
-  AIRLINE_STYLE[name] || 'bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300';
+  AIRLINE_STYLE[name] || 'bg-ink/[0.06] text-ink/70 dark:bg-white/10 dark:text-slate-300';
 
 export const fmtDate = (d) =>
   d ? new Date(d).toLocaleDateString('pt-PT', { weekday: 'short', day: 'numeric', month: 'short' }) : '';
 
+// Uma ponta da perna: hora grande com o código por baixo. Sem hora (Wizz não
+// devolve chegada, deals antigos não têm horas) mostra só o código.
+function Endpoint({ time, code }) {
+  return (
+    <div className="text-center">
+      <div className="font-semibold text-[15px] text-ink dark:text-white tabular-nums leading-none">
+        {time || code}
+      </div>
+      {time && <div className="text-[10px] text-ink/40 dark:text-slate-500 mt-0.5">{code}</div>}
+    </div>
+  );
+}
+
 // Uma perna de voo (ida ou volta): dia em destaque + horas grandes com códigos.
-// A Wizz não devolve hora de chegada → nesse caso mostra só a partida + código destino.
 export default function FlightLeg({ label, labelColor, originCode, destCode, date, depTime, arrTime, airline }) {
   return (
     <div className="flex items-center gap-2 sm:gap-3 text-sm">
-      <span className={`text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded ${labelColor}`}>
+      <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${labelColor}`}>
         {label}
       </span>
-      <span className="text-slate-600 dark:text-slate-300 font-medium w-[78px] capitalize shrink-0">
+      <span className="text-xs text-ink/55 dark:text-slate-400 w-[80px] capitalize shrink-0">
         {fmtDate(date)}
       </span>
       <div className="flex items-center gap-2 flex-1 min-w-0">
-        <div className="text-center">
-          <div className="font-bold text-slate-900 dark:text-white tabular-nums leading-none">
-            {depTime || '—'}
-          </div>
-          <div className="text-[10px] text-slate-400 mt-0.5">{originCode}</div>
+        <Endpoint time={depTime} code={originCode} />
+        <div className="flex-1 flex items-center gap-1.5 min-w-[24px] text-ink/15 dark:text-slate-700">
+          <span className="h-px flex-1 border-t border-dotted border-current" />
+          <Plane className="w-3 h-3 rotate-90 shrink-0 text-ink/30 dark:text-slate-500" />
+          <span className="h-px flex-1 border-t border-dotted border-current" />
         </div>
-        <div className="flex-1 flex items-center gap-1 min-w-[24px] text-slate-300 dark:text-slate-600">
-          <span className="h-px flex-1 bg-current" />
-          <Plane className="w-3 h-3 rotate-90 shrink-0" />
-          <span className="h-px flex-1 bg-current" />
-        </div>
-        <div className="text-center">
-          <div className="font-bold text-slate-900 dark:text-white tabular-nums leading-none">
-            {arrTime || destCode}
-          </div>
-          <div className="text-[10px] text-slate-400 mt-0.5">{destCode}</div>
-        </div>
+        <Endpoint time={arrTime} code={destCode} />
       </div>
-      <span className={`text-[11px] font-medium px-1.5 py-0.5 rounded shrink-0 ${airlineClass(airline)}`}>
+      <span className={`text-[11px] font-medium px-2 py-0.5 rounded-full shrink-0 ${airlineClass(airline)}`}>
         {airline}
       </span>
     </div>

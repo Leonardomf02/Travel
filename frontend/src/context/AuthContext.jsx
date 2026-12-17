@@ -31,12 +31,15 @@ export function AuthProvider({ children }) {
     setUser(me);
   };
 
-  const register = async (name, email, password, remember = true) => {
-    const data = await api.post('/auth/register', { name, email, password });
+  const register = async (name, email, password, gender, remember = true) => {
+    const data = await api.post('/auth/register', { name, email, password, gender });
     api.setToken(data.access_token, { remember });
     const me = await api.get('/auth/me');
     setUser(me);
   };
+
+  // Depois de mudar o perfil, para o resto da app ver logo (ex: o sexo).
+  const refreshUser = async () => setUser(await api.get('/auth/me'));
 
   const logout = () => {
     api.setToken(null);
@@ -44,7 +47,7 @@ export function AuthProvider({ children }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout }}>
+    <AuthContext.Provider value={{ user, loading, login, register, logout, refreshUser }}>
       {children}
     </AuthContext.Provider>
   );

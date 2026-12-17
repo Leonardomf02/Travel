@@ -11,10 +11,14 @@ from sqlalchemy.orm import Session
 from database import get_db
 import models
 
-SECRET_KEY = os.environ.get(
-    "JWT_SECRET_KEY",
-    "travel-planner-secret-f8a3b2c1d4e5-change-in-production",
-)
+SECRET_KEY = os.environ.get("JWT_SECRET_KEY", "")
+if not SECRET_KEY:
+    # O repositório é público: a chave por omissão só serve para correr no Mac.
+    # Em produção (PRODUCTION=1) arrancar sem chave era deixar qualquer pessoa
+    # fabricar sessões.
+    if os.getenv("PRODUCTION") == "1":
+        raise RuntimeError("Falta JWT_SECRET_KEY")
+    SECRET_KEY = "travel-planner-secret-f8a3b2c1d4e5-change-in-production"
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_DAYS = 30
 

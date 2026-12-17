@@ -40,15 +40,17 @@ class ApiClient {
       signal,
     });
 
-    if (response.status === 401) {
+    // Um 401 no login é password errada, não sessão caducada.
+    if (response.status === 401 && !endpoint.startsWith('/auth/login')) {
       this.setToken(null);
       window.location.href = '/login';
       throw new Error('Session expired');
     }
 
     if (!response.ok) {
-      const error = await response.json().catch(() => ({ detail: 'An error occurred' }));
-      throw new Error(error.detail || 'An error occurred');
+      const error = await response.json().catch(() => ({}));
+      const msg = typeof error.detail === 'string' ? error.detail : 'Algo correu mal. Tenta outra vez.';
+      throw new Error(msg);
     }
 
     return response.json();

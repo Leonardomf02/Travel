@@ -14,13 +14,17 @@ router = APIRouter(prefix="/api/visited", tags=["visited"])
 
 def sync_visited_from_trips(user_id: int, db: Session) -> None:
     """Materializa um lugar visitado para cada viagem já concluída (data de fim
-    no passado) que ainda não tenha um registo associado. Idempotente."""
+    no passado) que ainda não tenha um registo associado. Idempotente.
+
+    Viagens por marcar (date_mode="flexible") ficam de fora: as datas delas são
+    uma estimativa, e uma ideia que passou do prazo não é um sítio visitado."""
     today = date.today()
     finished_trips = (
         db.query(models.Trip)
         .filter(
             models.Trip.user_id == user_id,
             models.Trip.end_date < today,
+            (models.Trip.date_mode.is_(None)) | (models.Trip.date_mode != "flexible"),
         )
         .all()
     )
@@ -48,6 +52,9 @@ def sync_visited_from_trips(user_id: int, db: Session) -> None:
             notes=trip.notes,
             # rating_overall da viagem é 1–5; aqui a escala é 0–10
             rating=trip.rating_overall * 2 if trip.rating_overall else None,
+            rating_food=trip.rating_food * 2 if trip.rating_food else None,
+            rating_sights=trip.rating_sights * 2 if trip.rating_sights else None,
+            rating_girls=trip.rating_girls * 2 if trip.rating_girls else None,
         )
         db.add(place)
         created = True
@@ -109,6 +116,22 @@ def upsert_visited_country(
     return record
 
 
+@router.delete("/countries/{country}")
+def delete_visited_country(
+    country: str,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Deixa de marcar um país como visitado. As cidades desse país, se as
+    houver, continuam lá (e o país volta a aparecer por causa delas)."""
+    db.query(models.VisitedCountry).filter(
+        models.VisitedCountry.user_id == current_user.id,
+        models.VisitedCountry.country == country,
+    ).delete()
+    db.commit()
+    return {"ok": True}
+
+
 @router.post("", response_model=schemas.VisitedPlaceResponse, status_code=201)
 def create_visited_place(
     data: schemas.VisitedPlaceCreate,
@@ -141,7 +164,7 @@ def update_visited_place(
         raise HTTPException(status_code=404, detail="Place not found")
 
     for field, value in data.model_dump(exclude_unset=True).items():
-        setattr(place, field, value)
+        setattr(place, field, value)  # `spots` passa pelo setter do modelo (JSON)
 
     db.commit()
     db.refresh(place)

@@ -1,5 +1,5 @@
 import json
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
@@ -9,6 +9,8 @@ from auth import get_current_user
 import models
 import schemas
 import deals_engine
+import visited_filter
+from place_names import city_key, country_key
 
 router = APIRouter(prefix="/api/deals", tags=["deals"])
 
@@ -66,14 +68,25 @@ def get_feed(
     current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    # Um deal cuja ida já passou não se pode reservar — sai do feed.
+    today = date.today().isoformat()
     alerts = (
         db.query(models.DealAlert)
-        .filter(models.DealAlert.user_id == current_user.id)
+        .filter(
+            models.DealAlert.user_id == current_user.id,
+            (models.DealAlert.outbound_date == None) | (models.DealAlert.outbound_date >= today),  # noqa: E711
+        )
         .order_by(models.DealAlert.created_at.desc())
         .limit(100)
         .all()
     )
-    unseen = sum(1 for a in alerts if not a.seen)
+    watched_unseen = (
+        db.query(models.WatchedSearch)
+        .filter(models.WatchedSearch.user_id == current_user.id,
+                models.WatchedSearch.seen == False)  # noqa: E712
+        .count()
+    )
+    unseen = sum(1 for a in alerts if not a.seen) + watched_unseen
     return schemas.DealFeed(alerts=alerts, unseen=unseen)
 
 
@@ -85,6 +98,10 @@ def mark_seen(
     db.query(models.DealAlert).filter(
         models.DealAlert.user_id == current_user.id,
         models.DealAlert.seen == False,  # noqa: E712
+    ).update({"seen": True})
+    db.query(models.WatchedSearch).filter(
+        models.WatchedSearch.user_id == current_user.id,
+        models.WatchedSearch.seen == False,  # noqa: E712
     ).update({"seen": True})
     db.commit()
     return {"ok": True}
@@ -124,9 +141,9 @@ def get_prices(
         .order_by(models.PriceSnapshot.captured_at.asc())
         .all()
     )
-    visited = {
-        (v.country or "").lower() for v in current_user.visited_places if v.country
-    }
+    # Mesmo critério de correspondência da pesquisa (nome de país/cidade em minúsculas)
+    visited_countries = visited_filter.visited_countries(current_user)
+    visited_cities = visited_filter.visited_cities(current_user)
 
     groups: dict[tuple[str, str], list] = {}
     for s in snaps:
@@ -136,6 +153,8 @@ def get_prices(
     for (origin, dest), items in groups.items():
         prices = [i.price for i in items]
         latest = items[-1]  # ordenado asc → último é o mais recente
+        v_country = country_key(latest.dest_country) in visited_countries
+        v_city = city_key(latest.dest_city) in visited_cities
         rows.append(schemas.DealPriceRow(
             origin=origin,
             destination=dest,
@@ -148,7 +167,9 @@ def get_prices(
             airline=deals_engine.airline_label(latest.outbound_airline, latest.return_airline),
             samples=len(prices),
             last_captured=latest.captured_at,
-            visited=(latest.dest_country or "").lower() in visited,
+            visited=v_country,
+            visited_country=v_country,
+            visited_city=v_city,
         ))
     rows.sort(key=lambda r: r.current_price)
     return rows
